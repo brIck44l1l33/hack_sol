@@ -1,0 +1,27 @@
+# colcon
+build/
+install/
+log/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# ROS / данные
+*.bag
+*.db3
+*.mcap
+rosbag2_*/
+
+# Обучение: крупные артефакты — в GitHub Releases
+training/runs/
+training/checkpoints/
+*.ckpt
+
+# Локальное
+.env
+.vscode/
+.idea/
+*.swp

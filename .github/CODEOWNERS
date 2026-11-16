@@ -1,0 +1,18 @@
+# Замените @OWNER_* на GitHub-логины ответственных.
+# Владелец получает запрос на review автоматически.
+
+*                         @OWNER_CAPTAIN
+
+/entrypoint.sh            @OWNER_CAPTAIN
+/docker/                  @OWNER_CAPTAIN
+/.github/                 @OWNER_CAPTAIN
+/tests/                   @OWNER_CAPTAIN
+/src/go1_bringup/         @OWNER_CAPTAIN
+
+/src/go1_safety/          @OWNER_T2
+/src/go1_rl_controller/   @OWNER_T3_A @OWNER_T3_B
+/models/                  @OWNER_T3_A @OWNER_T3_B
+/training/                @OWNER_T3_A @OWNER_T3_B
+/src/go1_odometry/        @OWNER_T4
+/src/go1_navigation/      @OWNER_T5_A @OWNER_T5_B
+/src/go1_aruco/           @OWNER_ARUCO
