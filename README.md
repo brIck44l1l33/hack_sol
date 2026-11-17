@@ -39,20 +39,50 @@ hack_sol/
 
 ## Как собрать и запустить
 
-> Раздел заполняется, когда будут готовы `docker/Dockerfile.base` и `docker/Dockerfile`. ТЗ требует, чтобы в README было описание сборки образа.
+Нужно: Docker с `buildx`, хост `linux/amd64` (на другой архитектуре сборка идёт через эмуляцию и медленно). Для запуска с окном — Ubuntu 22.04 с X11.
+
+### 1. Сборка образа
+
+Образ собирается в два слоя.
 
 ```bash
-# Сборка образа (TODO)
-# docker build -f docker/Dockerfile -t hack_sol:dev .
+# базовый слой: ROS 2 Humble, Cyclone DDS, unitree_go — пересобирается редко
+docker build --platform linux/amd64 -f docker/Dockerfile.base -t hack_sol-base:latest .
 
-# Проверка T1
-bash tests/check_t1.sh hack_sol:dev
-
-# Локальный запуск вместе с симулятором (из каталога go1-simulator-public)
-# python3 run_local.py --task T2 --sim-image "$SIM_IMAGE" --participant-image hack_sol:dev --gui --logs
+# финальный образ: код из src/, веса из models/, /entrypoint.sh
+docker build --platform linux/amd64 -f docker/Dockerfile \
+  --build-arg GIT_SHA=$(git rev-parse HEAD) -t hack_sol:dev .
 ```
 
----
+Базовый слой по умолчанию строится на базовом образе организаторов `registry.cookcloud.ru/base_images/ros2-base-humble-amd64:v1.0.1`. Запасной вариант с Docker Hub: `--build-arg BASE_IMAGE=ros:humble-ros-base-jammy`.
+
+### 2. Проверка T1
+
+```bash
+bash tests/check_t1.sh hack_sol:dev
+```
+
+### 3. Запуск вместе с симулятором
+
+Команды выполняются из каталога репозитория организаторов `go1-simulator-public`. Образ симулятора нужно один раз скачать, свой образ — собрать (шаг 1).
+
+```bash
+export SIM_IMAGE=registry.cookcloud.ru/go1-hackathon-remote-stage/go1-sim:v1.0
+docker pull --platform linux/amd64 "$SIM_IMAGE"
+
+python3 run_local.py --task T2 --sim-image "$SIM_IMAGE" --participant-image hack_sol:dev --logs          # без окна
+python3 run_local.py --task T5 --sim-image "$SIM_IMAGE" --participant-image hack_sol:dev --gui --logs    # с окном
+```
+
+Признак, что связь есть: в логе нашего контейнера появляется `OK: simulator is visible over ROS 2` (это пишет узел-заглушка `go1_bringup/stub_node`).
+
+### 4. Отладка внутри контейнера
+
+```bash
+docker ps --filter name=participant                         # имя контейнера; run_local.py печатает его как Participant=...
+docker exec -it <имя> bash -lc 'source /opt/ros/humble/setup.bash && ros2 topic list'
+docker run --rm -it --entrypoint bash hack_sol:dev           # просто зайти в образ
+```
 
 ## Использование контейнеров
 
@@ -62,6 +92,7 @@ bash tests/check_t1.sh hack_sol:dev
   <img src="./docs/.img/docker.png" width="70%" alt="Docker Diagramm">
 </p>
 
+---
 
 # Техническое задание
 

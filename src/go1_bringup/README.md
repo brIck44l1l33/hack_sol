@@ -170,3 +170,30 @@ docker pull --platform linux/amd64 "${IMAGE%:*}@sha256:<digest>"    # прове
 - [ ] Всё нужное в образе, интернет не требуется
 - [ ] Образ опубликован в Harbor, проверен `docker pull` по digest
 - [ ] Ссылка на коммит, соответствующий образу
+
+---
+
+## Устройство пакета
+
+| Файл | Назначение |
+|---|---|
+| `launch/t2.launch.py` … `t5.launch.py` | Что запускается в каждом режиме. `/entrypoint.sh Tx` выполняет `ros2 launch go1_bringup tx.launch.py use_sim_time:=true` |
+| `go1_bringup/stub_node.py` | Временная заглушка: держит контейнер живым и пишет в лог, видит ли симулятор (`/clock` и топики задания) |
+| `package.xml`, `setup.py`, `setup.cfg` | Пакет ROS 2 типа `ament_python` |
+
+### Как подключить свой узел
+
+1. В `tX.launch.py` уберите (или оставьте для диагностики) `stub_node` и раскомментируйте пример `Node(...)` со своим пакетом и узлом.
+2. Добавьте свой пакет в `<exec_depend>` в `package.xml` пакета `go1_bringup`.
+3. Когда задание реально работает, добавьте `"Tx"` в `supported_tasks` в `entrypoint.sh` — в том же PR.
+
+### Что пишет заглушка
+
+```
+[T2] stub started, waiting for /clock and ['/lowstate']
+[T2] /clock received: sim time 3.140000000
+[T2] topic visible: /lowstate
+[T2] OK: simulator is visible over ROS 2
+```
+
+Если `OK` не появился: контейнер не видит симулятор — проверьте, что `ROS_DOMAIN_ID`, `RMW_IMPLEMENTATION`, `CYCLONEDDS_URI` нигде не переопределены.
