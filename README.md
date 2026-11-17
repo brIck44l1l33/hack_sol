@@ -54,6 +54,14 @@ bash tests/check_t1.sh hack_sol:dev
 
 ---
 
+## Использование контейнеров
+
+Схема использования контейнеров локально и организаторами
+
+<p align="center">
+  <img src="./docs/.img/docker.png" width="70%" alt="Docker Diagramm">
+</p>
+
 
 # Техническое задание
 
