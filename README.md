@@ -15,13 +15,21 @@
 
 В каждом каталоге `src/*` есть свой README с подробным ТЗ этой части.
 
+## Документация команды
+
+| Документ | О чём |
+|---|---|
+| [`docs/contributing.md`](docs/contributing.md) | Правила работы с репозиторием: ветки, PR, ревью, сдача |
+| [`docs/git_commands.md`](docs/git_commands.md) | Шпаргалка по git |
+| [`docs/docker_commands.md`](docs/docker_commands.md) | Шпаргалка по Docker и запуск нашего контейнера с любой задачей |
+
 ## Структура репозитория
 
 ```
 hack_sol/
 ├── docker/
-│   ├── Dockerfile.base      # базовый слой: ROS 2 Humble, Cyclone DDS, unitree_go, Nav2, ... (пока пустой)
-│   └── Dockerfile           # финальный образ решения (пока пустой)
+│   ├── Dockerfile.base      # базовый слой: ROS 2 Humble, Cyclone DDS, unitree_go
+│   └── Dockerfile           # финальный образ решения
 ├── entrypoint.sh            # копируется в образ как /entrypoint.sh: ping | T2 | T3 | T4 | T5
 ├── src/
 │   ├── go1_bringup/         # T1: launch-файлы t2..t5, общие параметры, ping
@@ -34,6 +42,7 @@ hack_sol/
 ├── training/                # материалы обучения T3 (в образ НЕ попадают)
 ├── tests/                   # check_t1.sh и интеграционные проверки
 ├── third_party/             # внешние пакеты (например, unitree_go как submodule)
+├── docs/                    # руководства команды: git, Docker, правила работы
 └── .github/                 # CI, CODEOWNERS, шаблоны PR и issue
 ```
 

@@ -89,7 +89,7 @@ cd hack_sol
 | Каталог | Задание | Ответственный (см. `.github/CODEOWNERS`) |
 |---|---|---|
 | `entrypoint.sh`, `docker/`, `.github/`, `tests/`, `src/go1_bringup/` | T1, инфраструктура | Капитан |
-| `src/go1_safety/` | T2 | `@OWNER_T2` |
+| `src/go1_safety/` | T2 | `@Folangen` (Константин) |
 | `src/go1_rl_controller/`, `models/`, `training/` | T3 | `@OWNER_T3_A`, `@OWNER_T3_B` |
 | `src/go1_odometry/` | T4 | `@OWNER_T4` |
 | `src/go1_navigation/` | T5 (навигация) | `@OWNER_T5_A`, `@OWNER_T5_B` |

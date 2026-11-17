@@ -9,7 +9,7 @@
 /tests/                   @brIck44l1l33
 /src/go1_bringup/         @brIck44l1l33
 
-/src/go1_safety/          @OWNER_T2
+/src/go1_safety/          @Folangen
 /src/go1_rl_controller/   @OWNER_T3_A @OWNER_T3_B
 /models/                  @OWNER_T3_A @OWNER_T3_B
 /training/                @OWNER_T3_A @OWNER_T3_B
