@@ -1,13 +1,13 @@
 # Замените @OWNER_* на GitHub-логины ответственных.
 # Владелец получает запрос на review автоматически.
 
-*                         @OWNER_CAPTAIN
+*                         @brIck44l1l33
 
-/entrypoint.sh            @OWNER_CAPTAIN
-/docker/                  @OWNER_CAPTAIN
-/.github/                 @OWNER_CAPTAIN
-/tests/                   @OWNER_CAPTAIN
-/src/go1_bringup/         @OWNER_CAPTAIN
+/entrypoint.sh            @brIck44l1l33
+/docker/                  @brIck44l1l33
+/.github/                 @brIck44l1l33
+/tests/                   @brIck44l1l33
+/src/go1_bringup/         @brIck44l1l33
 
 /src/go1_safety/          @OWNER_T2
 /src/go1_rl_controller/   @OWNER_T3_A @OWNER_T3_B
