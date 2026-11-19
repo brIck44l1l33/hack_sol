@@ -12,7 +12,7 @@ if [[ "$TASK" == "ping" ]]; then
   # где оно заработало. Пока везде заглушки, список пуст.
   # При появлении T3: "preferred_speed_mps": число 0.1..0.6; при своей политике — "self_trained_rl": true.
   cat <<'JSON'
-{"protocol_version": "1.0", "supported_tasks": [], "self_trained_rl": false, "preferred_speed_mps": null}
+{"protocol_version": "1.0", "supported_tasks": ["T2"], "self_trained_rl": false, "preferred_speed_mps": null}
 JSON
   exit 0
 fi
