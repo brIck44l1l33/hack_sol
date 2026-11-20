@@ -12,6 +12,12 @@ FROM ${BASE}
 USER root
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
+# ---- 0. Установка Python-зависимостей (T2) ------------------------------------------
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends python3-pip \
+    && rm -rf /var/lib/apt/lists/* \
+    && pip3 install --no-cache-dir mujoco==3.3.7
+
 # ---- 1. Исходники и сборка workspace решения -----------------------------------------
 # Пакеты без package.xml (пока только README) colcon просто пропускает.
 COPY src /opt/solution/src
