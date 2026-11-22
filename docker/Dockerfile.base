@@ -1,3 +1,4 @@
+# syntax=docker/dockerfile:1
 # Базовый слой решения: ROS 2 Humble + Cyclone DDS + сообщения unitree_go.
 # Меняется редко. Сборка (из корня репозитория):
 #   docker build --platform linux/amd64 -f docker/Dockerfile.base -t hack_sol-base:latest .
@@ -34,27 +35,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         ros-${ROS_DISTRO}-rosidl-generator-dds-idl \
     && rm -rf /var/lib/apt/lists/*
 
-# ---- 2. Пользователь и каталоги для сборки -------------------------------------------
-# Если ros уже существует, сохраняем его UID и основную группу.
-RUN if ! id -u ros >/dev/null 2>&1; then \
-        if getent passwd 1000 >/dev/null; then useradd -m -s /bin/bash ros; \
-        else useradd -m -u 1000 -s /bin/bash ros; fi; \
-    fi \
-    && install -d -m 0755 -o ros -g "$(id -gn ros)" /opt/unitree_ws /tmp/ros_log
-
-# Значения domain и DDS URI по-прежнему передаёт запускатель.
-ENV ROS_DISTRO=${ROS_DISTRO} \
-    RMW_IMPLEMENTATION=rmw_cyclonedds_cpp \
-    ROS_LOG_DIR=/tmp/ros_log
-
-USER ros
-WORKDIR /opt/unitree_ws
-RUN test "$(id -un)" = ros \
-    && test "$(id -u)" -ne 0 \
-    && python3 -c 'import os, tempfile; tempfile.TemporaryDirectory(dir=os.environ["ROS_LOG_DIR"]).cleanup()'
-
-# ---- 3. Сообщения unitree_go (Go2-типы, 20 элементов motor_cmd) --------------------------
-# Клонирование, компиляция и проверки выполняются от ros.
+# ---- 2. Сообщения unitree_go (Go2-типы, 20 элементов motor_cmd) --------------------------
 # Из unitree_ros2 нужен только пакет cyclonedds_ws/src/unitree/unitree_go.
 RUN mkdir -p /opt/unitree_ws/src \
     && git clone --filter=blob:none https://github.com/unitreerobotics/unitree_ros2.git /tmp/unitree_ros2 \
@@ -75,4 +56,19 @@ RUN source /opt/ros/${ROS_DISTRO}/setup.bash && source /opt/unitree_ws/install/s
     && python3 -c "import rclpy" \
     && test -d /opt/ros/${ROS_DISTRO}/lib/librmw_cyclonedds_cpp.so -o -f /opt/ros/${ROS_DISTRO}/lib/librmw_cyclonedds_cpp.so
 
+# ---- 3. Не-root пользователь (T1.1: запуск без прав root) --------------------------------
+# Если пользователь ros уже есть (как в базовом образе организаторов) — используем его.
+# Иначе создаём с UID 1000, если он свободен.
+RUN if ! id -u ros >/dev/null 2>&1; then \
+        if getent passwd 1000 >/dev/null; then useradd -m -s /bin/bash ros; \
+        else useradd -m -u 1000 -s /bin/bash ros; fi; \
+    fi
+
+# RMW совпадает с тем, что передаёт запускатель. ROS_DOMAIN_ID и CYCLONEDDS_URI
+# здесь НЕ задаются: их передаёт запускатель, и переопределять их нельзя.
+ENV ROS_DISTRO=${ROS_DISTRO} \
+    RMW_IMPLEMENTATION=rmw_cyclonedds_cpp \
+    ROS_LOG_DIR=/tmp/ros_log
+
+USER ros
 WORKDIR /home/ros
