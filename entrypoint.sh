@@ -8,11 +8,11 @@ TASK="${1:-}"
 # ---------- ping: ровно один JSON в stdout, код 0, < 10 с реального времени ----------
 # Здесь ничего не подключаем из ROS и не печатаем лишнего: любой лишний вывод в stdout ломает T1.
 if [[ "$TASK" == "ping" ]]; then
-  # supported_tasks — ТОЛЬКО реально работающие задания. Добавляйте задание в том же PR,
-  # где оно заработало. Пока везде заглушки, список пуст.
+  # T2 preserved from the supplied archive; T4 implements sensor odometry.
+  # Official performance still requires validation on the organizer infrastructure.
   # При появлении T3: "preferred_speed_mps": число 0.1..0.6; при своей политике — "self_trained_rl": true.
   cat <<'JSON'
-{"protocol_version": "1.0", "supported_tasks": ["T2"], "self_trained_rl": false, "preferred_speed_mps": null}
+{"protocol_version": "1.0", "supported_tasks": ["T2", "T4"], "self_trained_rl": false, "preferred_speed_mps": null}
 JSON
   exit 0
 fi
