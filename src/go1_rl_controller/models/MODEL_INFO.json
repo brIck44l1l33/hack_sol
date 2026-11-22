@@ -1,0 +1,28 @@
+{
+  "source": "User supplied exported.zip and params on 2026-11-22",
+  "runtime": "ONNX Runtime CPU; no Torch or Isaac Lab required",
+  "input": {
+    "name": "obs",
+    "shape": [
+      1,
+      225
+    ],
+    "dtype": "float32"
+  },
+  "output": {
+    "name": "actions",
+    "shape": [
+      1,
+      12
+    ],
+    "dtype": "float32"
+  },
+  "normalization": "Embedded in the exported graph",
+  "policy_step_s": 0.02,
+  "preferred_speed_mps": 0.3,
+  "sha256": {
+    "policy.onnx": "00e44917dd4e747ffad33a1fbd682d078a3ab18736429b861e451a8e7a926718",
+    "policy.pt": "87efab743e41535c3ccf7bebd50e4e8922967c8f630a8811618f9273676ed299"
+  },
+  "deploy_sha256": "0ab9e152eef237ff1cf9c6f5cf2a6ddd0cb07b7c4a131ae1807bb93b547b80bb"
+}

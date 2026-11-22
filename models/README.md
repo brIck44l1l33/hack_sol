@@ -9,4 +9,9 @@
 
 | Файл | Описание | Источник (готовая / своя / дообученная) | Конфиг обучения |
 |---|---|---|---|
-| _пока пусто_ | | | |
+| [`policy.onnx`](../src/go1_rl_controller/models/policy.onnx) | Рабочая ONNX-политика Go1, устанавливается в share/go1_rl_controller/models | Своя | [`deploy.yaml`](../src/go1_rl_controller/config/deploy.yaml) |
+| [`policy.pt`](../src/go1_rl_controller/models/policy.pt) | Исходный TorchScript-экспорт; ROS-узел использует ONNX | Своя | [`training/go1_t3/`](../training/go1_t3/) |
+
+Веса этой политики хранятся внутри ROS-пакета, чтобы `colcon build` устанавливал
+их вместе с конфигурацией. В образ они попадают через `COPY src` и установку пакета;
+дублировать их в этом каталоге не требуется.

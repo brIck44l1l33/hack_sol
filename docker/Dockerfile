@@ -12,11 +12,12 @@ FROM ${BASE}
 USER root
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
-# ---- 0. Установка Python-зависимостей (T2) ------------------------------------------
+# ---- 0. Python-зависимости T2/T3 (CPU) ---------------------------------------------
 RUN apt-get update \
     && apt-get install -y --no-install-recommends python3-pip \
     && rm -rf /var/lib/apt/lists/* \
-    && pip3 install --no-cache-dir mujoco==3.3.7
+    && pip3 install --no-cache-dir 'numpy==1.26.4' 'PyYAML==6.0.2' \
+        mujoco==3.3.7 onnxruntime==1.22.1
 
 # ---- 1. Исходники и сборка workspace решения -----------------------------------------
 # Пакеты без package.xml (пока только README) colcon просто пропускает.
