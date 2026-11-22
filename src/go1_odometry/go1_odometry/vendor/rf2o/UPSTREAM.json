@@ -1,7 +1,0 @@
-{
-  "repository": "https://github.com/MAPIRlab/rf2o_laser_odometry",
-  "commit": "b38c68e46387b98845ecbfeb6660292f967a00d3",
-  "branch": "ros2",
-  "license": "GPL-3.0",
-  "integration": "RF2O core with local initialization/numerical guards; custom scan-driven ROS adapter"
-}
