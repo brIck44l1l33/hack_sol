@@ -1,0 +1,20 @@
+go1_sensor_odometry:
+  ros__parameters:
+    use_sim_time: true
+    contact_timeout_s: 0.04
+    leg_outlier_mps: 0.15
+    joint_difference_window_s: 0.03
+    minimum_contact_window_s: 0.005
+    contact_gap_grace_s: 0.002
+    processing_delay_s: 0.01
+    contact_force_threshold_n: 0.3
+    contact_force_scale_n: 5.0
+    leg_output_rate_hz: 50.0
+    imu_orientation_sigma: 0.015
+    imu_yaw_sigma: 0.025
+    imu_gyro_sigma: 0.02
+go1_lidar_odometry:
+  ros__parameters:
+    use_sim_time: true
+    maximum_tilt_rad: 0.21
+    velocity_sigma: 0.04

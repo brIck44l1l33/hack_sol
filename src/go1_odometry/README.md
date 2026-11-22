@@ -1,3 +1,17 @@
+# Реализация T4
+
+Инструкция и схема: [docs/T4_RUN.md](../../docs/T4_RUN.md).
+
+- `src/sensor_node.cpp`: IMU, контакты и отдельный таймер кинематики 50 Гц.
+- `include/go1_odometry/contact_kinematics.hpp`: общий интервал суставов/IMU и мягкое слияние опор; см. `docs/T4_CONTACTS.md`.
+- `src/lidar_node.cpp`: адаптер RF2O по времени сканов, без GT и публикации TF.
+- `src/output_node.cpp`: согласованная публикация `/odom` и TF из EKF.
+- `config/ekf.yaml`: фильтр `robot_localization`, 50 Гц sim time.
+- `vendor/rf2o`: закреплённый исходный код и GPL-лицензия.
+- `test/`: C++-проверки математики.
+
+## Исходное описание требований
+
 # go1_odometry — T4: Оценка движения робота, одометрия (20 баллов)
 
 > Пакет содержит ROS 2-узел одометрии: публикует `/odom` и TF `odom → trunk`.
