@@ -1,6 +1,8 @@
 {
-  "source": "User supplied exported.zip and params on 2026-11-22",
-  "runtime": "ONNX Runtime CPU; no Torch or Isaac Lab required",
+  "controller_version": "0.2.0",
+  "source": "User-provided policy.onnx and deploy(1).yaml, 2026-11-23",
+  "training_code_reference": "pavelmino44/unitree_rl_lab@0f26c0576d11197662c198041a6dd68ee2987845",
+  "runtime": "ONNX Runtime CPU",
   "input": {
     "name": "obs",
     "shape": [
@@ -17,12 +19,11 @@
     ],
     "dtype": "float32"
   },
-  "normalization": "Embedded in the exported graph",
+  "normalization": "Embedded in ONNX",
   "policy_step_s": 0.02,
-  "preferred_speed_mps": 0.3,
   "sha256": {
-    "policy.onnx": "00e44917dd4e747ffad33a1fbd682d078a3ab18736429b861e451a8e7a926718",
-    "policy.pt": "87efab743e41535c3ccf7bebd50e4e8922967c8f630a8811618f9273676ed299"
+    "policy.onnx": "ca83acab6e0ecac2a14c7838afa1d9aba14d9c38bf50c53ca053dda17671b1b8",
+    "deploy.yaml": "1c7c207047f1c385e355d3fc4dc2aaef8bdd6315c2a05ccd3c71ffc21e622d6e"
   },
-  "deploy_sha256": "0ab9e152eef237ff1cf9c6f5cf2a6ddd0cb07b7c4a131ae1807bb93b547b80bb"
+  "torchscript": "No matching new policy.pt supplied; legacy policy.pt is not installed or used"
 }

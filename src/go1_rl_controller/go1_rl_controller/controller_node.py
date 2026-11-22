@@ -22,6 +22,7 @@ class ControllerNode(Node):
             'model_path': str(share / 'models' / 'policy.onnx'),
             'deploy_config_path': str(share / 'config' / 'deploy.yaml'),
             'publish_rate_hz': 100.0, 'state_timeout_s': 0.2,
+            'safety_feedback_timeout_s': 0.2,
             # T3 specifies no cmd_vel rate: retain the latest command by default.
             'command_timeout_s': 0.0,
             'stand_duration_s': 0.5, 'settle_duration_s': 0.25,
@@ -35,25 +36,30 @@ class ControllerNode(Node):
                                            p('settle_duration_s'))
         rate = float(p('publish_rate_hz'))
         self.state_timeout = float(p('state_timeout_s'))
+        self.safety_feedback_timeout = float(p('safety_feedback_timeout_s'))
         self.command_timeout = float(p('command_timeout_s'))
         if (not math.isfinite(rate) or rate < 1/self.cfg.step_dt
                 or not math.isfinite(self.state_timeout) or self.state_timeout <= 0
+                or not math.isfinite(self.safety_feedback_timeout) or self.safety_feedback_timeout <= 0
                 or not math.isfinite(self.command_timeout) or self.command_timeout < 0):
             raise ValueError('Invalid publish rate or timeout parameters')
         self.state = None
         self.state_received_at = None
+        self.safety_received_at = None
         self.command = np.zeros(3, dtype=np.float32)
         self.command_received_at = None
         self.previous_clock = None
         self.fault = False
         self.warning_active = False
         self.last_phase = None
+        self.last_torque_warning = None
         cmd_qos = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE,
                              durability=DurabilityPolicy.VOLATILE)
         state_qos = QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT,
                                durability=DurabilityPolicy.VOLATILE)
         self.publisher = self.create_publisher(LowCmd, '/lowcmd_bare', cmd_qos)
         self.create_subscription(LowState, '/lowstate', self.on_state, state_qos)
+        self.create_subscription(LowCmd, '/lowcmd', self.on_safe_command, cmd_qos)
         self.create_subscription(Twist, '/cmd_vel', self.on_command, state_qos)
         self.create_subscription(Clock, '/clock', self.on_clock, state_qos)
         self.timer = self.create_timer(1.0/rate, self.on_timer)
@@ -71,11 +77,13 @@ class ControllerNode(Node):
             self.controller.reset()
             self.state = None
             self.state_received_at = None
+            self.safety_received_at = None
             self.command.fill(0)
             self.command_received_at = None
             self.fault = False
             self.warning_active = False
             self.last_phase = None
+            self.last_torque_warning = None
             self.timer.reset()
             self.get_logger().info('Simulation clock reset; cleared policy state')
         self.previous_clock = now
@@ -95,6 +103,20 @@ class ControllerNode(Node):
         self.state = state
         self.state_received_at = self.now_s()
 
+    def on_safe_command(self, msg):
+        try:
+            motors = msg.motor_cmd[:12]
+            if len(motors) != 12 or any(m.mode != 0x0A for m in motors):
+                raise ValueError('Expected 12 active Safety outputs')
+            values = np.array([[m.q, m.dq, m.kp, m.kd, m.tau] for m in motors])
+            if not np.isfinite(values).all():
+                raise ValueError('Non-finite Safety output')
+            self.controller.confirm_target(values[:, 0])
+        except (ValueError, TypeError, OverflowError):
+            self.safety_received_at = None
+            return
+        self.safety_received_at = self.now_s()
+
     def on_command(self, msg):
         values = np.array([msg.linear.x, msg.linear.y, msg.angular.z], dtype=np.float32)
         if not np.isfinite(values).all():
@@ -109,9 +131,12 @@ class ControllerNode(Node):
             return
         if (self.state is None or self.state_received_at is None
                 or now - self.state_received_at > self.state_timeout
-                or now < self.state_received_at):
+                or now < self.state_received_at
+                or self.safety_received_at is None
+                or now - self.safety_received_at > self.safety_feedback_timeout
+                or now < self.safety_received_at):
             if not self.warning_active:
-                self.get_logger().warning('Waiting for valid, fresh /lowstate')
+                self.get_logger().warning('Waiting for valid, fresh /lowstate and Safety /lowcmd')
                 self.warning_active = True
             # Safety Block continues output and enters its hold after timeout.
             return
@@ -147,6 +172,11 @@ class ControllerNode(Node):
         if self.controller.phase != self.last_phase:
             self.get_logger().info(f'Controller phase: {self.controller.phase}')
             self.last_phase = self.controller.phase
+        if (self.controller.torque_rejected and
+                (self.last_torque_warning is None or now - self.last_torque_warning >= 1.0)):
+            self.get_logger().warning(
+                'Policy target rejected by local torque check; retaining last Safety target')
+            self.last_torque_warning = now
 
 
 def main(args=None):

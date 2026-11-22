@@ -22,6 +22,7 @@ TERM_DIMS = {
 }
 Q_MIN = np.array([-0.863, -0.686, -2.818] * 4)
 Q_MAX = np.array([0.863, 4.501, -0.888] * 4)
+TORQUE_LIMITS = np.array([23.7, 23.7, 35.55] * 4)
 
 
 class DeployLoader(yaml.SafeLoader):
@@ -34,8 +35,8 @@ DeployLoader.add_constructor(
 )
 
 
-def vector(value, size, name):
-    result = np.asarray(value, dtype=np.float32)
+def vector(value, size, name, dtype=np.float32):
+    result = np.asarray(value, dtype=dtype)
     if result.shape != (size,) or not np.isfinite(result).all():
         raise ValueError(f'{name} must contain {size} finite numbers')
     return result
@@ -84,19 +85,43 @@ class PolicyConfig:
         self.offset = vector(action['offset'], 12, 'action offset')
         if not np.allclose(self.offset, self.default_q[self.action_to_sdk]):
             raise ValueError('Action offset differs from the default joint pose')
-        self.min_target = vector(action['min_target'], 12, 'min_target')
-        self.max_target = vector(action['max_target'], 12, 'max_target')
-        if np.any(self.min_target >= self.max_target):
+        # Validate YAML bounds as doubles BEFORE converting to float32. E.g.
+        # float32(-2.818) is slightly below the exact contractual lower bound.
+        lower = vector(action['min_target'], 12, 'min_target', np.float64)
+        upper = vector(action['max_target'], 12, 'max_target', np.float64)
+        if np.any(lower >= upper):
             raise ValueError('min_target must be less than max_target')
-        if (np.any(self.min_target < Q_MIN[self.action_to_sdk])
-                or np.any(self.max_target > Q_MAX[self.action_to_sdk])):
+        if (np.any(lower < Q_MIN[self.action_to_sdk])
+                or np.any(upper > Q_MAX[self.action_to_sdk])):
             raise ValueError('Action bounds exceed the T2 limits')
+        self.min_target = lower.astype(np.float32)
+        self.max_target = upper.astype(np.float32)
         self.max_delta = float(action['max_delta_rad'])
         self.raw_clip = float(action['raw_action_clip'])
-        if not (0 < self.max_delta < math.radians(5)):
-            raise ValueError('max_delta_rad must be positive and below 5 degrees')
-        if not math.isfinite(self.raw_clip) or self.raw_clip <= 0:
-            raise ValueError('raw_action_clip must be positive and finite')
+        if not (0 < self.max_delta <= math.radians(5)):
+            raise ValueError('max_delta_rad must be positive and at most 5 degrees')
+        if math.isnan(self.raw_clip) or self.raw_clip <= 0:
+            raise ValueError('raw_action_clip must be positive or +inf (disabled)')
+        self.float_guard = float(action.get('float_guard_rad', 1e-6))
+        if not (1e-6 <= self.float_guard < self.max_delta):
+            raise ValueError('float_guard_rad must be >=1e-6 and below max_delta_rad')
+        self.target_lower = self.min_target + np.float32(self.float_guard)
+        self.target_upper = self.max_target - np.float32(self.float_guard)
+        if np.any(self.target_lower >= self.target_upper):
+            raise ValueError('float_guard_rad leaves no valid target interval')
+        self.target_step = self.max_delta - self.float_guard
+        self.check_torques = action.get('check_torques', False)
+        if type(self.check_torques) is not bool:
+            raise ValueError('check_torques must be boolean')
+        self.torque_limits = vector(action.get('torque_limits_nm',
+            TORQUE_LIMITS[self.action_to_sdk]), 12, 'torque_limits_nm')
+        if (np.any(self.torque_limits <= 0)
+                or np.any(self.torque_limits.astype(np.float64)
+                          > TORQUE_LIMITS[self.action_to_sdk] + 1e-5)):
+            raise ValueError('Torque limits must be positive and within the Go1 limits')
+        self.collision_check = action.get('collision_check', 'none')
+        if self.collision_check not in ('none', 'mujoco'):
+            raise ValueError('Unsupported collision_check mode')
         ranges = cfg['commands']['base_velocity']['ranges']
         self.command_ranges = np.array([
             ranges[k] for k in ('lin_vel_x', 'lin_vel_y', 'ang_vel_z')
@@ -217,7 +242,11 @@ class OnnxPolicy:
 
 
 class PolicyController:
-    """One policy update per step_dt; transport republishes its target separately."""
+    """Filter at policy rate, anchored to externally confirmed Safety targets.
+
+confirm_target must be called with /lowcmd, including when Safety rejects an
+input and repeats its previous output. Publishing a request never confirms it.
+"""
 
     def __init__(self, config, policy, stand_duration=0.5, settle_duration=0.25):
         self.config, self.policy = config, policy
@@ -232,11 +261,39 @@ class PolicyController:
         self.started_at = None
         self.initial_q = None
         self.target = None
+        self.accepted_target = None
         self.last_action = np.zeros(12, dtype=np.float32)
         self.last_update = None
         self.history.reset()
         self.phase = 'waiting'
         self.inference_count = 0
+        self.torque_rejected = False
+        self.torque_reject_count = 0
+
+    def confirm_target(self, q):
+        q = vector(q, 12, 'Safety target')
+        if np.any(q < Q_MIN - 1e-6) or np.any(q > Q_MAX + 1e-6):
+            raise ValueError('Safety feedback is outside T2 joint limits')
+        self.accepted_target = q.copy()
+
+    def _filter_target(self, goal, state):
+        cfg = self.config
+        previous = self.accepted_target[cfg.action_to_sdk]
+        bounded = np.clip(goal, cfg.target_lower, cfg.target_upper)
+        candidate = previous + np.clip(bounded - previous, -cfg.target_step, cfg.target_step)
+        self.torque_rejected = False
+        if cfg.check_torques:
+            q = state.q[cfg.action_to_sdk]
+            dq = state.dq[cfg.action_to_sdk]
+            torques = cfg.kp[cfg.action_to_sdk] * (candidate - q) - cfg.kd[cfg.action_to_sdk] * dq
+            if not np.all(np.isfinite(torques) & (np.abs(torques) <= cfg.torque_limits)):
+                # Match training: reject the WHOLE target if any motor fails.
+                self.torque_rejected = True
+                self.torque_reject_count += 1
+                return self.accepted_target.copy()
+        result = np.empty(12, dtype=np.float32)
+        result[cfg.action_to_sdk] = candidate
+        return result
 
     def update(self, now, state, command):
         if not math.isfinite(now):
@@ -252,7 +309,11 @@ class PolicyController:
                 raise ValueError('Initial joint state is outside the T2 limits')
             self.started_at = now
             self.initial_q = np.clip(state.q, Q_MIN, Q_MAX).astype(np.float32)
-            self.target = self.initial_q.copy()
+            if self.accepted_target is None:
+                # Standalone probes seed the same way as SafetyNode.on_state.
+                # ROS transport explicitly waits for /lowcmd before calling us.
+                self.confirm_target(self.initial_q)
+            self.target = self.accepted_target.copy()
         if self.last_update is not None and now - self.last_update < cfg.step_dt - 1e-8:
             return self.target.copy()
         self.last_update = now
@@ -261,19 +322,22 @@ class PolicyController:
             self.phase = 'standing'
             u = min(1.0, elapsed / self.stand_duration) if self.stand_duration else 1.0
             goal = self.initial_q + (cfg.default_q - self.initial_q) * u*u*(3-2*u)
-            self.target += np.clip(goal - self.target, -cfg.max_delta, cfg.max_delta)
+            self.target = self._filter_target(goal[cfg.action_to_sdk], state)
             self.last_action.fill(0)
         else:
             self.phase = 'policy'
             command = np.clip(command, cfg.command_ranges[:, 0], cfg.command_ranges[:, 1])
             obs = self.history.build(state, command, self.last_action)
             raw_action = vector(self.policy(obs), 12, 'policy output')
-            goal = cfg.offset + cfg.scale * np.clip(raw_action, -cfg.raw_clip, cfg.raw_clip)
-            goal = np.clip(goal, cfg.min_target, cfg.max_target)
-            sdk_goal = np.empty(12, dtype=np.float32)
-            sdk_goal[cfg.action_to_sdk] = goal
-            self.target += np.clip(sdk_goal - self.target, -cfg.max_delta, cfg.max_delta)
+            action = (np.clip(raw_action, -cfg.raw_clip, cfg.raw_clip)
+                      if math.isfinite(cfg.raw_clip) else raw_action)
+            # Infinite config disables clipping, never injects Inf into commands.
+            # Match the training action term's float32 affine transformation.
+            with np.errstate(over='ignore', invalid='ignore'):
+                goal = cfg.offset + cfg.scale * action
+            if not np.isfinite(goal).all():
+                raise ValueError('Non-finite affine action target')
+            self.target = self._filter_target(goal, state)
             self.last_action = raw_action.copy()
             self.inference_count += 1
-        self.target = np.clip(self.target, Q_MIN, Q_MAX).astype(np.float32)
         return self.target.copy()

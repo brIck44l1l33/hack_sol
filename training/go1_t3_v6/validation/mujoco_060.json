@@ -1,0 +1,23 @@
+{
+  "transport": "direct Python; ROS/DDS and private Judge not exercised",
+  "mujoco_version": "3.3.7",
+  "speed_mps": 0.6,
+  "torque_check": true,
+  "deterministic_identical_initial_state": true,
+  "successful_episodes": 1,
+  "episodes": [
+    {
+      "outcome": "success",
+      "sim_time_s": 8.488,
+      "forward_m": 3.0005,
+      "max_forward_m": 3.0005,
+      "min_height_m": 0.2666,
+      "policy_steps": 387,
+      "accepted": 849,
+      "collision_rejected": 0,
+      "torque_rejected": 0,
+      "controller_torque_rejected": 0,
+      "wall_time_s": 1.032
+    }
+  ]
+}

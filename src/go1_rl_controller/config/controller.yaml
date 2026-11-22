@@ -3,6 +3,7 @@ go1_rl_controller:
     use_sim_time: true
     publish_rate_hz: 100.0
     state_timeout_s: 0.2
+    safety_feedback_timeout_s: 0.2
     command_timeout_s: 0.0
     stand_duration_s: 0.5
     settle_duration_s: 0.25

@@ -89,13 +89,13 @@ def test_raw_action_history_and_filter_match_training(cfg):
     controller = PolicyController(cfg, actor, 0, 0)
     start = state(cfg)
     target = controller.update(1.0, start, [100, 100, 100])
-    goal = np.clip(cfg.offset + cfg.scale, cfg.min_target, cfg.max_target)
-    expected = cfg.default_q + np.clip(goal - cfg.default_q, -cfg.max_delta, cfg.max_delta)
+    goal = np.clip(cfg.offset + 4*cfg.scale, cfg.target_lower, cfg.target_upper)
+    expected = cfg.default_q + np.clip(goal - cfg.default_q, -cfg.target_step, cfg.target_step)
     np.testing.assert_allclose(target, expected)
     assert np.max(np.abs(target - cfg.default_q)) < math.radians(5)
     controller.update(1.02, start, [0.3, 0, 0])
     np.testing.assert_array_equal(captured[1][0, 213:225], np.full(12, 4))
-    np.testing.assert_allclose(captured[0][0, 42:45], [0.6, 0.24, 1])
+    np.testing.assert_allclose(captured[0][0, 42:45], [0.7, 0.24, 1])
 
 
 def test_startup_is_smooth_and_policy_not_run_twice_per_tick(cfg):
@@ -105,6 +105,7 @@ def test_startup_is_smooth_and_policy_not_run_twice_per_tick(cfg):
     s.q = np.array([0, 0.9, -1.8] * 4, dtype=np.float32)
     previous = s.q.copy()
     for i in range(101):
+        controller.confirm_target(previous)
         q = controller.update(i*0.01, s, [0.3, 0, 0])
         assert np.isfinite(q).all()
         assert np.all(q >= Q_MIN) and np.all(q <= Q_MAX)
@@ -114,6 +115,99 @@ def test_startup_is_smooth_and_policy_not_run_twice_per_tick(cfg):
     controller.update(0.0, s, [0, 0, 0])
     assert controller.inference_count == 0
     assert not controller.history.buffers
+
+
+def test_v6_config_accepts_full_t2_limits_infinity_and_exact_five_degrees(cfg):
+    assert math.isinf(cfg.raw_clip) and cfg.raw_clip > 0
+    assert cfg.max_delta == math.radians(5)
+    assert cfg.float_guard == 1e-6
+    assert cfg.check_torques
+    assert np.all(cfg.target_lower.astype(np.float64) > Q_MIN[cfg.action_to_sdk])
+    assert np.all(cfg.target_upper.astype(np.float64) < Q_MAX[cfg.action_to_sdk])
+
+
+def test_unclipped_action_can_exceed_old_one_unit_envelope(cfg):
+    # Small enough to avoid step limiting; should still differ from clipping to 1.
+    cfg.check_torques = False
+    cfg.scale = np.full(12, 0.01, dtype=np.float32)
+    controller = PolicyController(cfg, lambda obs: np.full(12, 2.0), 0, 0)
+    result = controller.update(0, state(cfg), [0, 0, 0])
+    np.testing.assert_allclose(result, cfg.default_q + 0.02, atol=1e-7)
+
+
+def test_rejected_request_never_advances_accepted_target(cfg):
+    cfg.check_torques = False
+    controller = PolicyController(cfg, lambda obs: np.full(12, 3.0), 0, 0)
+    measured = state(cfg)
+    first = controller.update(0, measured, [0.3, 0, 0])
+    assert not np.array_equal(first, cfg.default_q)
+    # Safety rejects the entire first request and republishes its OLD target.
+    controller.confirm_target(cfg.default_q)
+    again = controller.update(0.02, measured, [0.3, 0, 0])
+    np.testing.assert_array_equal(again, first)
+    # Once Safety accepts a target the next policy tick may advance from it.
+    controller.confirm_target(first)
+    next_q = controller.update(0.04, measured, [0.3, 0, 0])
+    assert np.max(np.abs(next_q - first)) > 0.08
+    assert np.max(np.abs(next_q - first)) < math.radians(5)
+
+
+def test_single_motor_torque_failure_holds_whole_confirmed_target(cfg):
+    controller = PolicyController(cfg, lambda obs: np.ones(12), 0, 0)
+    measured = state(cfg)
+    measured.q[0] -= 0.3
+    controller.confirm_target(cfg.default_q)
+    result = controller.update(0, measured, [0.3, 0, 0])
+    np.testing.assert_array_equal(result, cfg.default_q)
+    np.testing.assert_array_equal(controller.last_action, np.ones(12))
+    assert controller.torque_rejected and controller.torque_reject_count == 1
+    measured = state(cfg)
+    result = controller.update(0.02, measured, [0.3, 0, 0])
+    assert not controller.torque_rejected
+    assert np.max(np.abs(result - cfg.default_q)) > 0.08
+
+
+def test_full_range_candidates_respect_strict_t2_double_precision_limits(cfg):
+    cfg.check_torques = False
+    rng = np.random.default_rng(17)
+    for _ in range(300):
+        previous = rng.uniform(cfg.target_lower, cfg.target_upper).astype(np.float32)
+        actor_output = rng.uniform(-1000, 1000, 12).astype(np.float32)
+        controller = PolicyController(cfg, lambda obs: actor_output, 0, 0)
+        controller.confirm_target(previous)
+        s = state(cfg)
+        s.q = previous
+        result = controller.update(0, s, [0.6, 0, 0])
+        assert np.all(result.astype(np.float64) >= Q_MIN)
+        assert np.all(result.astype(np.float64) <= Q_MAX)
+        assert np.max(np.abs(result.astype(np.float64) - previous)) < math.radians(5)
+        expected_goal = np.clip(cfg.offset + cfg.scale*actor_output, cfg.target_lower, cfg.target_upper)
+        expected = previous + np.clip(expected_goal-previous, -cfg.target_step, cfg.target_step)
+        np.testing.assert_array_equal(result, expected)
+
+
+def test_legacy_deploy_still_supports_finite_action_clipping():
+    cfg = PolicyConfig(PACKAGE / 'test/fixtures/deploy_legacy.yaml')
+    cfg.scale = np.full(12, 0.01, dtype=np.float32)
+    controller = PolicyController(cfg, lambda obs: np.full(12, 2.0), 0, 0)
+    result = controller.update(0, state(cfg), [0, 0, 0])
+    np.testing.assert_allclose(result, cfg.default_q + 0.01, atol=1e-7)
+
+
+@pytest.mark.parametrize('field,value', [
+    ('raw_action_clip', float('nan')), ('raw_action_clip', float('-inf')),
+    ('raw_action_clip', 0), ('max_delta_rad', float('inf')),
+    ('float_guard_rad', 0), ('float_guard_rad', -1e-6),
+    ('float_guard_rad', float('nan')), ('check_torques', 'false'),
+    ('torque_limits_nm', [1000]*12),
+])
+def test_invalid_safety_config_rejected(tmp_path, field, value):
+    data = yaml.safe_load((PACKAGE / 'config/deploy.yaml').read_text())
+    data['actions']['JointPositionAction'][field] = value
+    path = tmp_path / 'invalid.yaml'
+    path.write_text(yaml.safe_dump(data, sort_keys=False))
+    with pytest.raises(ValueError):
+        PolicyConfig(path)
 
 
 def test_no_catch_up_inferences_after_time_jump(cfg):
