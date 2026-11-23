@@ -58,7 +58,7 @@ class OutputNode:public rclcpp::Node {
    int level=(!out||(!im&&!le&&!li))?2:((!im||!le||!li)?1:0);
    diag(diag_,now(),"go1_t4/output",level,"IMU="+std::to_string(im)+" legs="+std::to_string(le)+" lidar="+std::to_string(li)+" height="+std::to_string(he)+" output="+std::to_string(out));
    diag(diag_,now(),"go1_t4/vertical",he?0:(!fresh(t,height_,1.)?2:1),
-    he?"height observed":"height unavailable; Z is an uncorrected prediction, not a measured climb");});
+    he?"legacy height topic fresh; active support constraints: see go1_t4/inekf":"legacy height topic unavailable; vertical observability: see go1_t4/inekf");});
  }
 };
 }

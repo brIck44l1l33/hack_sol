@@ -1,6 +1,6 @@
 <?xml version="1.0"?>
 <package format="3">
- <name>go1_odometry</name><version>0.3.1</version>
+ <name>go1_odometry</name><version>0.4.1</version>
  <description>Go1 T4: contact leg odometry, IMU, RF2O, EKF and consistent odom/TF</description>
  <maintainer email="team@example.com">hack_sol team</maintainer>
  <license>GPL-3.0-or-later</license>

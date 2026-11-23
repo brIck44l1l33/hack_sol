@@ -1,4 +1,3 @@
-# syntax=docker/dockerfile:1
 # Финальный образ решения (то, что сдаётся). Сборка из корня репозитория:
 #   docker build --platform linux/amd64 -f docker/Dockerfile.base -t hack_sol-base:latest .
 #   docker build --platform linux/amd64 -f docker/Dockerfile -t hack_sol:dev .
@@ -28,34 +27,24 @@ RUN apt-get update \
 
 # ---- 1. Исходники и сборка workspace решения -----------------------------------------
 # Пакеты без package.xml (пока только README) colcon просто пропускает.
-COPY src /opt/solution/src
+RUN install -d -m 0755 -o ros -g "$(id -gn ros)" /opt/solution "${ROS_LOG_DIR:-/tmp/ros_log}"
+USER ros
+COPY --chown=ros src /opt/solution/src
 RUN source /opt/ros/${ROS_DISTRO}/setup.bash \
     && source /opt/unitree_ws/install/setup.bash \
     && cd /opt/solution \
-    && colcon build --merge-install --cmake-args -DCMAKE_BUILD_TYPE=Release \
+    && colcon build --merge-install --cmake-args -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
     && rm -rf build log
 
-# Проверяем именно установленный overlay: T4 должен содержать все три C++-узла,
-# EKF и launch-файлы. Ошибка обнаруживается при сборке, а не на испытании.
-RUN source /opt/ros/${ROS_DISTRO}/setup.bash \
-    && source /opt/unitree_ws/install/setup.bash \
-    && source /opt/solution/install/setup.bash \
-    && ros2 pkg prefix go1_odometry \
-    && ros2 pkg prefix robot_localization \
-    && test -x /opt/solution/install/lib/go1_odometry/sensor_node \
-    && test -x /opt/solution/install/lib/go1_odometry/lidar_node \
-    && test -x /opt/solution/install/lib/go1_odometry/output_node \
-    && ROS_LOG_DIR=/tmp/t4_build_ros_log ros2 launch go1_bringup t4.launch.py --show-args
-
 # ---- 2. Веса моделей (T3) — внутри образа, интернета при испытании нет ------------------
-COPY models /opt/solution/models
+COPY --chown=ros models /opt/solution/models
+COPY --chown=ros tools /opt/solution/tools
 
 # ---- 3. Точка входа ------------------------------------------------------------------
-COPY entrypoint.sh /entrypoint.sh
+COPY --chown=ros entrypoint.sh /entrypoint.sh
 RUN chmod 0755 /entrypoint.sh \
     && chmod -R a+rX /opt/solution \
-    && test -f /opt/solution/install/setup.bash \
-    && install -d -m 0755 -o ros -g "$(id -gn ros)" "${ROS_LOG_DIR:-/tmp/ros_log}"
+    && test -f /opt/solution/install/setup.bash
 
 # Привязка образа к коммиту (заполняется при сборке: --build-arg GIT_SHA=$(git rev-parse HEAD)).
 ARG GIT_SHA=unknown

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "go1_odometry/ros_helpers.hpp"
 #include "go1_odometry/contact_kinematics.hpp"
+#include "go1_odometry/imu_acceleration.hpp"
+#include <geometry_msgs/msg/accel_with_covariance_stamped.hpp>
 #include <sensor_msgs/msg/joint_state.hpp>
 #include <gazebo_msgs/msg/contacts_state.hpp>
 #include <geometry_msgs/msg/twist_with_covariance_stamped.hpp>
@@ -29,6 +31,11 @@ class SensorNode:public rclcpp::Node {
  rclcpp::Subscription<geometry_msgs::msg::TwistWithCovarianceStamped>::SharedPtr lidar_sub_;
  rclcpp::TimerBase::SharedPtr diagnostic_timer_,kinematic_timer_;
  ContactKinematicsConfig kinematic_config_;
+ ImuAcceleration acceleration_;
+ rclcpp::Publisher<geometry_msgs::msg::AccelWithCovarianceStamped>::SharedPtr accel_pub_,accel_filtered_pub_;
+ double last_acceleration_=-1,acceleration_norm_=0,filtered_acceleration_norm_=0;
+ uint64_t acceleration_processed_=0,acceleration_skipped_=0;
+ bool acceleration_valid_=false;
  double last_imu_=-1,last_legs_=-1,last_height_=-1,lidar_time_=-1,lidar_speed_=100,still_since_=-1;
  double previous_joint_time_=-1,previous_processing_time_=-1;
  uint64_t attempts_=0,measurements_=0,no_contact_=0,missing_joints_=0,missing_imu_=0,invalid_motion_=0,waiting_time_=0;
@@ -67,10 +74,35 @@ class SensorNode:public rclcpp::Node {
    out.orientation_covariance.fill(0);out.angular_velocity_covariance.fill(0);
    for(int i=0;i<3;++i){double s=i==2?sigma_y:sigma_rp;out.orientation_covariance[i*3+i]=s*s;
     out.angular_velocity_covariance[i*3+i]=std::pow(get_parameter("imu_gyro_sigma").as_double(),2);}
-   // No translational acceleration is fused in the default configuration.
+   // This IMU topic supplies attitude/gyro; InEKF reads acceleration separately.
    out.linear_acceleration_covariance.fill(0);out.linear_acceleration_covariance[0]=-1;
    imu_pub_->publish(out);last_imu_=t;
+   processAcceleration(*msg,alignment*raw.normalized(),T);
   }catch(const std::exception& e){RCLCPP_WARN_THROTTLE(get_logger(),*get_clock(),3000,"IMU transform unavailable: %s",e.what());}
+ }
+ void processAcceleration(const sensor_msgs::msg::Imu& msg,const Q& world_from_imu,
+                          const Eigen::Isometry3d& body_from_imu){
+  double t=seconds(msg.header.stamp);
+  auto estimate=acceleration_.update(t,vector(msg.linear_acceleration),vector(msg.angular_velocity),
+                                   world_from_imu,body_from_imu,msg.linear_acceleration_covariance);
+  if(!estimate){acceleration_valid_=false;++acceleration_skipped_;return;}
+  geometry_msgs::msg::AccelWithCovarianceStamped body,filtered;
+  body.header=msg.header;body.header.frame_id="trunk";
+  filtered.header=msg.header;filtered.header.frame_id="odom";
+  for(int axis=0;axis<3;++axis){
+   body.accel.covariance[axis*6+axis]=estimate->variance;
+   filtered.accel.covariance[axis*6+axis]=estimate->filtered_variance;
+   body.accel.covariance[(axis+3)*6+axis+3]=1e6;
+   filtered.accel.covariance[(axis+3)*6+axis+3]=1e6;
+  }
+  body.accel.accel.linear.x=estimate->body.x();body.accel.accel.linear.y=estimate->body.y();
+  body.accel.accel.linear.z=estimate->body.z();
+  filtered.accel.accel.linear.x=estimate->filtered_world.x();
+  filtered.accel.accel.linear.y=estimate->filtered_world.y();
+  filtered.accel.accel.linear.z=estimate->filtered_world.z();
+  accel_pub_->publish(body);accel_filtered_pub_->publish(filtered);
+  last_acceleration_=t;acceleration_valid_=true;acceleration_norm_=estimate->body.norm();
+  filtered_acceleration_norm_=estimate->filtered_world.norm();++acceleration_processed_;
  }
  void contactCallback(int leg,gazebo_msgs::msg::ContactsState::ConstSharedPtr m){
   clockReset();double t=seconds(m->header.stamp);if(!fresh(now().seconds(),t))return;
@@ -110,6 +142,11 @@ class SensorNode:public rclcpp::Node {
    ++waiting_time_;status_="waiting for new common sensor time";return;
   }
   previous_processing_time_=target;
+  auto support_orientation=imuAt(imu_,target,kinematic_config_.imu_max_gap);
+  if(support_orientation&&support_orientation->orientation.toRotationMatrix()(2,2)<
+      std::cos(get_parameter("maximum_support_tilt_rad").as_double())){
+   measurement_valid_=false;still_since_=-1;status_="support geometry invalid: excessive body tilt";return;
+  }
   // Publish height independently, including a short new stance for which no
   // reliable velocity difference can yet be computed.
   auto height=estimateSupportHeight(geometry_,joints_,imu_,contacts_,target,kinematic_config_);
@@ -155,12 +192,15 @@ class SensorNode:public rclcpp::Node {
  public:
  SensorNode():Node("go1_sensor_odometry") {
   declare_parameter("contact_timeout_s",.04);
+  declare_parameter("maximum_support_tilt_rad",.9);
   declare_parameter("leg_outlier_mps",.15);declare_parameter("imu_orientation_sigma",.015);
   declare_parameter("joint_difference_window_s",.03);declare_parameter("leg_output_rate_hz",50.);
   declare_parameter("minimum_contact_window_s",.005);declare_parameter("contact_gap_grace_s",.002);
   declare_parameter("processing_delay_s",.01);
   declare_parameter("contact_force_threshold_n",.3);declare_parameter("contact_force_scale_n",5.);
-  if(get_parameter("joint_difference_window_s").as_double()<.005||get_parameter("joint_difference_window_s").as_double()>.08||
+  if(!std::isfinite(get_parameter("maximum_support_tilt_rad").as_double())||
+     get_parameter("maximum_support_tilt_rad").as_double()<=0||get_parameter("maximum_support_tilt_rad").as_double()>=1.5707963267948966||
+     get_parameter("joint_difference_window_s").as_double()<.005||get_parameter("joint_difference_window_s").as_double()>.08||
      get_parameter("leg_output_rate_hz").as_double()<20||get_parameter("leg_output_rate_hz").as_double()>200||
      get_parameter("minimum_contact_window_s").as_double()<.002||
      get_parameter("minimum_contact_window_s").as_double()>get_parameter("joint_difference_window_s").as_double()||
@@ -178,6 +218,25 @@ class SensorNode:public rclcpp::Node {
   kinematic_config_.force_scale=get_parameter("contact_force_scale_n").as_double();
   kinematic_config_.huber_mps=get_parameter("leg_outlier_mps").as_double();
   declare_parameter("imu_yaw_sigma",.025);declare_parameter("imu_gyro_sigma",.02);
+  declare_parameter("acceleration_includes_gravity",true);
+  declare_parameter("acceleration_gravity_mps2",9.80665);
+  declare_parameter("acceleration_sigma_mps2",.1);
+  declare_parameter("acceleration_filter_tau_s",.05);
+  declare_parameter("acceleration_max_gap_s",.1);
+  declare_parameter("acceleration_bias_imu",std::vector<double>{0.,0.,0.});
+  AccelerationConfig acceleration_config;
+  acceleration_config.includes_gravity=get_parameter("acceleration_includes_gravity").as_bool();
+  acceleration_config.gravity=get_parameter("acceleration_gravity_mps2").as_double();
+  acceleration_config.sigma=get_parameter("acceleration_sigma_mps2").as_double();
+  acceleration_config.filter_tau=get_parameter("acceleration_filter_tau_s").as_double();
+  acceleration_config.max_dt=get_parameter("acceleration_max_gap_s").as_double();
+  acceleration_config.orientation_sigma=std::max(get_parameter("imu_orientation_sigma").as_double(),
+                                               get_parameter("imu_yaw_sigma").as_double());
+  acceleration_config.gyro_sigma=get_parameter("imu_gyro_sigma").as_double();
+  auto bias=get_parameter("acceleration_bias_imu").as_double_array();
+  if(bias.size()!=3)throw std::runtime_error("acceleration_bias_imu must have 3 elements");
+  acceleration_config.bias_imu=V3(bias[0],bias[1],bias[2]);
+  acceleration_=ImuAcceleration(acceleration_config);
   declare_parameter("model_path",std::string());
   std::ifstream f(get_parameter("model_path").as_string());std::stringstream text;text<<f.rdbuf();
   if(!f) {
@@ -189,6 +248,8 @@ class SensorNode:public rclcpp::Node {
   leg_pub_=create_publisher<geometry_msgs::msg::TwistWithCovarianceStamped>("/t4/leg_twist",10);
   height_pub_=create_publisher<geometry_msgs::msg::PoseWithCovarianceStamped>("/t4/body_height",10);
   diag_=create_publisher<diagnostic_msgs::msg::DiagnosticArray>("/diagnostics",10);
+  accel_pub_=create_publisher<geometry_msgs::msg::AccelWithCovarianceStamped>("/t4/imu_accel",10);
+  accel_filtered_pub_=create_publisher<geometry_msgs::msg::AccelWithCovarianceStamped>("/t4/imu_accel_filtered",10);
   imu_sub_=create_subscription<sensor_msgs::msg::Imu>("/imu/data",rclcpp::SensorDataQoS(),std::bind(&SensorNode::imuCallback,this,std::placeholders::_1));
   joints_sub_=create_subscription<sensor_msgs::msg::JointState>("/joint_states",rclcpp::SensorDataQoS(),std::bind(&SensorNode::jointCallback,this,std::placeholders::_1));
   for(int l=0;l<4;++l)contact_subs_[l]=create_subscription<gazebo_msgs::msg::ContactsState>(std::string("/go1_contacts/")+legs[l],rclcpp::SensorDataQoS(),[this,l](gazebo_msgs::msg::ContactsState::ConstSharedPtr m){contactCallback(l,m);});
@@ -204,7 +265,12 @@ class SensorNode:public rclcpp::Node {
      " missing_imu="+std::to_string(missing_imu_)+" invalid_motion="+std::to_string(invalid_motion_)+
      " waiting_time="+std::to_string(waiting_time_);
    diag(diag_,now(),"go1_t4/sensors",ok?0:1,std::string("version=")+GO1_ODOMETRY_VERSION+" "+status_+
-     " height="+std::to_string(fresh(t,last_height_))+counts);});
+     " height="+std::to_string(fresh(t,last_height_))+counts);
+   diag(diag_,now(),"go1_t4/acceleration",acceleration_valid_&&fresh(t,last_acceleration_)?0:1,
+     acceleration_.status+" processed="+std::to_string(acceleration_processed_)+
+     " skipped="+std::to_string(acceleration_skipped_)+
+     " body_norm_mps2="+std::to_string(acceleration_norm_)+
+     " filtered_world_norm_mps2="+std::to_string(filtered_acceleration_norm_));});
  }
 };
 }

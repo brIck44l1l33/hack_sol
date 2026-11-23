@@ -1,45 +1,27 @@
+# _dorab: right-invariant contact-aided EKF. Topic/node names stay compatible.
 go1_t4_ekf:
   ros__parameters:
     use_sim_time: true
+    algorithm: contact_aided_riekf
     frequency: 50.0
-    sensor_timeout: 0.15
-    two_d_mode: false
-    publish_tf: false
-    print_diagnostics: true
-    predict_to_current_time: true
-    # RF2O finishes after the corresponding IMU/joint updates. Correct at the
-    # measurement's original timestamp, then replay the newer measurements.
-    smooth_lagged_data: true
     history_length: 1.0
-    permit_corrected_publication: false
-    transform_timeout: 0.0
-    transform_time_offset: 0.0
-    odom_frame: odom
-    base_link_frame: trunk
-    world_frame: odom
-    # x y z / roll pitch yaw / vx vy vz / wx wy wz / ax ay az
-    imu0: /t4/imu
-    imu0_config: [false, false, false, true, true, true, false, false, false, true, true, true, false, false, false]
-    imu0_queue_size: 100
-    imu0_relative: false
-    imu0_differential: false
-    imu0_remove_gravitational_acceleration: false
-    imu0_pose_rejection_threshold: 5.0
-    imu0_twist_rejection_threshold: 5.0
-    twist0: /t4/leg_twist
-    twist0_config: [false, false, false, false, false, false, true, true, true, false, false, false, false, false, false]
-    twist0_queue_size: 50
-    # Contact fusion supplies robust weights and adaptive covariance. Do not
-    # reject an entire valid kinematic update with a second Mahalanobis gate.
-    # Omitted threshold uses robot_localization's unbounded default.
-    twist1: /t4/lidar_twist
-    twist1_config: [false, false, false, false, false, false, true, true, false, false, false, false, false, false, false]
-    twist1_queue_size: 20
-    twist1_rejection_threshold: 5.0
-    pose0: /t4/body_height
-    pose0_config: [false, false, true, false, false, false, false, false, false, false, false, false, false, false, false]
-    pose0_queue_size: 50
-    pose0_differential: false
-    pose0_relative: false
-    # Height is checked against geometry and observed contact upstream. Accept
-    # recovered height even when an unconstrained vertical prediction diverged.
+    processing_delay_s: 0.02
+    max_imu_extrapolation_s: 0.05
+    gyro_noise: 0.02
+    accel_noise: 0.2
+    gyro_bias_noise: 0.0001
+    accel_bias_noise: 0.001
+    contact_noise: 0.02
+    orientation_sigma: 0.02
+    foot_sigma: 0.008
+    maximum_support_tilt_rad: 0.9
+    minimum_support_height_m: 0.08
+    maximum_support_height_m: 0.7
+    contact_gate_sigma: 5.0
+    lidar_gate_sigma: 5.0
+    slip_speed_mps: 0.2
+    slip_hold_s: 0.15
+    # T4 flat floor; initial plane is inferred from supported feet, never GT.
+    use_flat_ground: true
+    flat_ground_sigma_m: 0.02
+    unknown_accel_noise: 1.0

@@ -1,12 +1,15 @@
 # Реализация T4
 
-Инструкция и схема: [docs/T4_RUN.md](../../docs/T4_RUN.md).
+Версия 0.4.1 `_dorab`: контактно-инерциальный InEKF; ускорения участвуют в прогнозе. См. `docs/T4_DORAB.md` в корне репозитория. Все прежние топики сохранены.
+
+Инструкция и схема: [docs/T4_DORAB.md](../../docs/T4_DORAB.md).
 
 - `src/sensor_node.cpp`: IMU, контакты и отдельный таймер кинематики 50 Гц.
-- `include/go1_odometry/contact_kinematics.hpp`: общий интервал суставов/IMU и мягкое слияние опор; см. `docs/T4_CONTACTS.md`.
+- `include/go1_odometry/contact_kinematics.hpp`: общий интервал суставов/IMU и мягкое слияние опор; см. `docs/T4_DORAB.md`.
 - `src/lidar_node.cpp`: адаптер RF2O по времени сканов, без GT и публикации TF.
 - `src/output_node.cpp`: согласованная публикация `/odom` и TF из EKF.
-- `config/ekf.yaml`: фильтр `robot_localization`, 50 Гц sim time.
+- `src/inekf_core.cpp`, `src/inekf_node.cpp`: InEKF с опорными точками, смещениями IMU и повторным расчётом запоздавших измерений.
+- `config/ekf.yaml`: настройки InEKF, 50 Гц sim time.
 - `vendor/rf2o`: закреплённый исходный код и GPL-лицензия.
 - `test/`: C++-проверки математики.
 

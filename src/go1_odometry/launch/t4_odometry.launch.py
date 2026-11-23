@@ -17,9 +17,9 @@ def generate_launch_description():
                   'model_path': PathJoinSubstitution([share, 'models', 'go1_kinematics.urdf'])}])
     lidar = Node(package='go1_odometry', executable='lidar_node', name='go1_lidar_odometry',
                  output='screen', parameters=[config, {'use_sim_time': sim}])
-    ekf = Node(package='robot_localization', executable='ekf_node', name='go1_t4_ekf',
+    ekf = Node(package='go1_odometry', executable='inekf_node', name='go1_t4_ekf',
                output='screen', parameters=[PathJoinSubstitution([share, 'config', 'ekf.yaml']),
-               {'use_sim_time': sim}], remappings=[('odometry/filtered', '/t4/filtered')])
+               {'use_sim_time': sim}])
     output = Node(package='go1_odometry', executable='output_node', name='go1_odometry_output',
                   output='screen', parameters=[{'use_sim_time': sim}])
     nodes = [sensor, lidar, ekf, output]
