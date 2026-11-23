@@ -12,6 +12,7 @@ USER root
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
 # ---- 0. Зависимости T2/T3/T4 (CPU) ---------------------------------------------
+
 RUN apt-get update \
     && apt-get install -y --no-install-recommends python3-pip \
         build-essential cmake libeigen3-dev \

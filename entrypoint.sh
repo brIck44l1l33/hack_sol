@@ -8,10 +8,10 @@ TASK="${1:-}"
 # ---------- ping: ровно один JSON в stdout, код 0, < 10 с реального времени ----------
 # Здесь ничего не подключаем из ROS и не печатаем лишнего: любой лишний вывод в stdout ломает T1.
 if [[ "$TASK" == "ping" ]]; then
-  # Эта сдаваемая ветка реализует только T4: контактно-инерциальный InEKF.
-  # Наличие шаблонов других заданий не означает их поддержку.
+  # T2: Safety Block; T3: собственная RL-политика ONNX CPU + Safety Block;
+  # T4: контактно-инерциальная одометрия InEKF.
   cat <<'JSON'
-{"protocol_version": "1.0", "supported_tasks": ["T4"], "self_trained_rl": false, "preferred_speed_mps": null}
+{"protocol_version": "1.0", "supported_tasks": ["T2", "T3", "T4"], "self_trained_rl": true, "preferred_speed_mps": 0.6}
 JSON
   exit 0
 fi
@@ -29,9 +29,9 @@ mkdir -p "${ROS_LOG_DIR:-/tmp/ros_log}"
 echo "[entrypoint] task=${TASK} ROS_DOMAIN_ID=${ROS_DOMAIN_ID:-unset} RMW=${RMW_IMPLEMENTATION}" >&2
 
 case "$TASK" in
-  T2) exec ros2 launch go1_bringup t2.launch.py use_sim_time:=true ;;  # прежняя ветка, не заявлена в ping
-  T3) exec ros2 launch go1_bringup t3.launch.py use_sim_time:=true ;;  # прежняя ветка, не заявлена в ping
+  T2) exec ros2 launch go1_bringup t2.launch.py use_sim_time:=true ;;  # Safety Block
+  T3) exec ros2 launch go1_bringup t3.launch.py use_sim_time:=true ;;  # RL-политика + Safety Block
   T4) exec ros2 launch go1_bringup t4.launch.py use_sim_time:=true ;;  # одометрия /odom + TF odom->trunk
-  T5) exec ros2 launch go1_bringup t5.launch.py use_sim_time:=true ;;  # прежняя ветка, не заявлена в ping
+  T5) exec ros2 launch go1_bringup t5.launch.py use_sim_time:=true ;;  # шаблон, не заявлен в ping
   *)  echo "[entrypoint] unknown task: '${TASK}' (expected ping|T2|T3|T4|T5)" >&2; exit 2 ;;
 esac
