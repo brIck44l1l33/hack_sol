@@ -38,7 +38,7 @@ RUN source /opt/ros/${ROS_DISTRO}/setup.bash \
 
 # ---- 2. Веса моделей (T3) — внутри образа, интернета при испытании нет ------------------
 COPY --chown=ros models /opt/solution/models
-COPY --chown=ros tools /opt/solution/tools
+# COPY --chown=ros tests /opt/solution/tests
 
 # ---- 3. Точка входа ------------------------------------------------------------------
 COPY --chown=ros entrypoint.sh /entrypoint.sh
