@@ -1,37 +1,31 @@
-"""T3: RL-политика (go1_rl_controller) + Safety Block (go1_safety).
-
-Сейчас — заглушка для проверки T1. Когда пакет будет готов, замените stub_node
-на реальные узлы (пример закомментирован ниже) и добавьте "T3" в supported_tasks
-в /entrypoint.sh ping.
-"""
+"""T3: CPU RL policy -> /lowcmd_bare -> Safety Block -> /lowcmd."""
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument
-from launch.substitutions import LaunchConfiguration
-from launch_ros.actions import Node
+from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
+from launch.launch_description_sources import PythonLaunchDescriptionSource
+from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
+from launch_ros.substitutions import FindPackageShare
 
 
 def generate_launch_description():
-    use_sim_time = LaunchConfiguration('use_sim_time')
+    rl_share = FindPackageShare('go1_rl_controller')
     return LaunchDescription([
         DeclareLaunchArgument('use_sim_time', default_value='true'),
-
-        Node(
-            package='go1_bringup',
-            executable='stub_node',
-            name='t3_stub',
-            output='screen',
-            parameters=[{
-                'use_sim_time': use_sim_time,
-                'task': 'T3',
-                'expect_topics': ['/lowstate', '/cmd_vel'],
-            }],
+        DeclareLaunchArgument('model_path', default_value=PathJoinSubstitution([
+            rl_share, 'models', 'policy.onnx'])),
+        DeclareLaunchArgument('deploy_config_path', default_value=PathJoinSubstitution([
+            rl_share, 'config', 'deploy.yaml'])),
+        IncludeLaunchDescription(
+            PythonLaunchDescriptionSource(PathJoinSubstitution([
+                FindPackageShare('go1_safety'), 'launch', 'safety.launch.py'])),
+            launch_arguments={'use_sim_time': LaunchConfiguration('use_sim_time')}.items(),
         ),
-
-        # Пример реального узла:
-        # Node(
-        #     package='<пакет>',
-        #     executable='<узел>',
-        #     output='screen',
-        #     parameters=[{'use_sim_time': use_sim_time}],
-        # ),
+        IncludeLaunchDescription(
+            PythonLaunchDescriptionSource(PathJoinSubstitution([
+                rl_share, 'launch', 'controller.launch.py'])),
+            launch_arguments={
+                'use_sim_time': LaunchConfiguration('use_sim_time'),
+                'model_path': LaunchConfiguration('model_path'),
+                'deploy_config_path': LaunchConfiguration('deploy_config_path'),
+            }.items(),
+        ),
     ])
