@@ -2,7 +2,7 @@ go1_safety:
   ros__parameters:
     use_sim_time: true
     publish_rate_hz: 100.0
-    input_timeout_s: 0.5
+    input_timeout_s: 0.2
     hold_kp: 30.0
     hold_kd: 0.5
     collision_check_enabled: true
