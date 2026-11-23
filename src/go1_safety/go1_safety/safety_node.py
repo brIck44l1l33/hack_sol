@@ -1,4 +1,6 @@
 import copy
+from collections import deque
+
 import rclpy
 from rclpy.node import Node
 from rclpy.qos import QoSProfile, ReliabilityPolicy, DurabilityPolicy
@@ -54,6 +56,10 @@ class SafetyNode(Node):
         self.last_safe_cmd = None
         self.last_input_time_sim = None
         self.last_state = None
+        # Очередь принятых, но ещё не опубликованных целей.
+        # Нужна, чтобы между двумя публикациями разница по суставам
+        # была не больше одной принятой команды (шаг <= 5 град).
+        self._pending_cmds = deque()
 
         qos_cmd = QoSProfile(
             reliability=ReliabilityPolicy.RELIABLE,
@@ -139,6 +145,7 @@ class SafetyNode(Node):
         self.last_safe_cmd = new_cmd
         self.last_safe_q = list(q)
         self.last_input_time_sim = now
+        self._pending_cmds.append(new_cmd)
 
     # ---- timer ----
     def on_timer(self):
@@ -151,8 +158,19 @@ class SafetyNode(Node):
             or (now - self.last_input_time_sim) > self.input_timeout
         )
         if stream_lost:
+            # Вход потерян: очередь неопубликованных целей больше не нужна,
+            # публикуем hold от последней принятой целевой конфигурации.
+            self._pending_cmds.clear()
             self.pub_cmd.publish(self._build_hold_cmd(self.last_safe_q))
+            return
+
+        if self._pending_cmds:
+            # Ровно одна принятая цель за тик: между двумя публикациями
+            # шаг по каждому суставу <= 5 град, независимо от входного потока.
+            self.pub_cmd.publish(self._pending_cmds.popleft())
         else:
+            # Поток входных команд ещё "жив", но новых целей нет —
+            # продолжаем публиковать последнюю принятую (для частоты /lowcmd).
             self.pub_cmd.publish(self.last_safe_cmd)
 
     # ---- helpers ----
