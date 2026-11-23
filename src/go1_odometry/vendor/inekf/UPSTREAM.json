@@ -1,0 +1,6 @@
+{
+  "repository": "https://github.com/RossHartley/invariant-ekf",
+  "commit": "ef16e8a1df72f9272111a488880e3fe9d161f59f",
+  "license": "BSD-3-Clause",
+  "changes": "none; project CMake builds the four library source files, no examples"
+}
