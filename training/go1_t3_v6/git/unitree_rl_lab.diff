@@ -1,0 +1,543 @@
+--- git status ---
+On branch go1_modifications
+Changes not staged for commit:
+  (use "git add <file>..." to update what will be committed)
+  (use "git restore <file>..." to discard changes in working directory)
+	modified:   scripts/project/evaluate_go1_t3.py
+	modified:   source/unitree_rl_lab/unitree_rl_lab/tasks/locomotion/robots/go1/actions.py
+	modified:   source/unitree_rl_lab/unitree_rl_lab/tasks/locomotion/robots/go1/agents.py
+	modified:   source/unitree_rl_lab/unitree_rl_lab/tasks/locomotion/robots/go1/commands.py
+	modified:   source/unitree_rl_lab/unitree_rl_lab/tasks/locomotion/robots/go1/velocity_env_cfg.py
+	modified:   source/unitree_rl_lab/unitree_rl_lab/utils/export_deploy_cfg.py
+	modified:   tests/test_go1_training.py
+
+Untracked files:
+  (use "git add <file>..." to include in what will be committed)
+	docs/
+	source/unitree_rl_lab/unitree_rl_lab/assets/robots/go1_mjcf/reference/t2_collision_pairs.csv
+	source/unitree_rl_lab/unitree_rl_lab/tasks/locomotion/robots/go1/safety.py
+	source/unitree_rl_lab/unitree_rl_lab/tasks/locomotion/robots/go1/safety_reference/
+	tests/test_go1_deploy_export.py
+	tests/test_go1_safety.py
+
+no changes added to commit (use "git add" and/or "git commit -a") 
+
+
+--- git diff ---
+diff --git a/scripts/project/evaluate_go1_t3.py b/scripts/project/evaluate_go1_t3.py
+index de8da6d..a113cd0 100644
+--- a/scripts/project/evaluate_go1_t3.py
++++ b/scripts/project/evaluate_go1_t3.py
+@@ -16,6 +16,7 @@ import argparse
+ import csv
+ import json
+ import math
++import traceback
+ from pathlib import Path
+ 
+ from isaaclab.app import AppLauncher
+@@ -25,6 +26,8 @@ parser.add_argument("--checkpoint", type=str, required=True)
+ parser.add_argument("--episodes", type=int, default=10)
+ parser.add_argument("--speed", type=float, default=0.3)
+ parser.add_argument("--output", type=str, default="logs/go1_t3_eval.csv")
++parser.add_argument("--collision-check", choices=("mujoco", "none"), default="mujoco",
++                    help="Exact T2 CPU collision sweeps (default), or faster approximate evaluation")
+ AppLauncher.add_app_launcher_args(parser)
+ args = parser.parse_args()
+ if args.episodes < 1:
+@@ -44,6 +47,7 @@ from unitree_rl_lab.tasks.locomotion.robots.go1.agents import Go1FlatPPORunnerCf
+ from unitree_rl_lab.tasks.locomotion.robots.go1.velocity_env_cfg import Go1FlatPlayEnvCfg
+ 
+ 
++@torch.inference_mode()
+ def main():
+     cfg = Go1FlatPlayEnvCfg()
+     cfg.seed = 42
+@@ -52,6 +56,7 @@ def main():
+     cfg.terminations.bad_orientation = None
+     cfg.terminations.base_contact = None
+     cfg.terminations.base_too_low = None
++    cfg.actions.JointPositionAction.collision_check = args.collision_check
+     # T3: constant forward Twist, no lateral command and no turning.
+     for ranges in (cfg.commands.base_velocity.ranges, cfg.commands.base_velocity.limit_ranges):
+         ranges.lin_vel_x = (args.speed, args.speed)
+@@ -65,6 +70,7 @@ def main():
+     runner.load(str(Path(args.checkpoint).expanduser().resolve()))
+     policy = runner.get_inference_policy(device=env.unwrapped.device)
+     robot = env.unwrapped.scene["robot"]
++    action_term = env.unwrapped.action_manager.get_term("JointPositionAction")
+     step_dt = float(env.unwrapped.step_dt)
+     warmup_steps = math.ceil(1.5 / step_dt)
+     movement_steps = math.ceil(90.0 / step_dt)
+@@ -83,6 +89,8 @@ def main():
+         forward = 0.0
+         lateral = 0.0
+         scored_s = 0.0
++        safety_sums = {name: 0.0 for name in action_term.safety_metrics}
++        safety_samples = 0
+         with torch.inference_mode():
+             for step in range(warmup_steps + movement_steps):
+                 obs, _, done, _ = env.step(policy(obs))
+@@ -95,6 +103,9 @@ def main():
+                     continue
+                 if step < warmup_steps:
+                     continue
++                safety_samples += 1
++                for name, value in action_term.safety_metrics.items():
++                    safety_sums[name] += float(value[0])
+                 scored_s = (step - warmup_steps + 1) * step_dt
+                 dxy = pos[:2] - start_xy
+                 forward = float(torch.dot(dxy, heading).item())
+@@ -119,6 +130,10 @@ def main():
+             "scored_time_s": round(scored_s, 3),
+             "fell": int(fell),
+             "speed_cmd_mps": args.speed,
++            "mean_forward_mps": round(forward / max(scored_s, step_dt), 5),
++            "collision_check": args.collision_check,
++            **{"safety_" + name: round(value / max(safety_samples, 1), 6)
++               for name, value in safety_sums.items()},
+         }
+         print(json.dumps(record))
+         records.append(record)
+@@ -131,12 +146,17 @@ def main():
+         writer.writerows(records)
+     success_count = sum(record["success"] for record in records)
+     print(f"Local Isaac Lab success: {success_count}/{len(records)}. CSV: {output}")
+-    print("Not equivalent to the T3 MuJoCo Judge, including collision-aware Safety filtering.")
++    print("Joint target filtering mode:", args.collision_check)
++    print("Not equivalent to the T3 MuJoCo Judge: Isaac physics and episode resets differ.")
+     env.close()
+ 
+ 
+ if __name__ == "__main__":
+     try:
+         main()
++    except BaseException:
++        # Print before Isaac closes: some versions exit while closing the app.
++        traceback.print_exc()
++        raise
+     finally:
+         app.close()
+diff --git a/source/unitree_rl_lab/unitree_rl_lab/tasks/locomotion/robots/go1/actions.py b/source/unitree_rl_lab/unitree_rl_lab/tasks/locomotion/robots/go1/actions.py
+index 38f40be..b392283 100644
+--- a/source/unitree_rl_lab/unitree_rl_lab/tasks/locomotion/robots/go1/actions.py
++++ b/source/unitree_rl_lab/unitree_rl_lab/tasks/locomotion/robots/go1/actions.py
+@@ -1,11 +1,11 @@
+-"""Position action with a lightweight approximation of T2 safety filtering.
++"""Go1 joint-command filtering, with optional exact CPU T2 collision checks.
+ 
+-Unlike the real T2 Safety Block, this term does NOT perform collision checking.
+-It enforces joint limits and caps target-to-target movement to under five degrees.
++Default PPO uses batched joint/step/torque checks. It does not run the MuJoCo
++collision sweep; select collision_check='mujoco' for full target validation.
+ """
+-
+ from __future__ import annotations
+ 
++import hashlib
+ import math
+ from collections.abc import Sequence
+ 
+@@ -14,81 +14,140 @@ from isaaclab.envs.mdp.actions.actions_cfg import JointPositionActionCfg
+ from isaaclab.envs.mdp.actions.joint_actions import JointPositionAction
+ from isaaclab.utils import configclass
+ 
++from .safety import FLOAT_GUARD_RAD, TORQUE_LIMITS, accept_targets, candidate_targets, torque_acceptance
++from .safety_reference.joint_limits import Q_MAX, Q_MIN, STEP_LIMIT_RAD
++
+ 
+ class RateLimitedJointPositionAction(JointPositionAction):
+-    """Apply a rate limit to joint-position targets between policy ticks."""
++    """Keep the preceding accepted whole command when validation fails."""
+ 
+     cfg: RateLimitedJointPositionActionCfg
+ 
+     def __init__(self, cfg, env):
+         super().__init__(cfg, env)
+-        if not isinstance(self._offset, torch.Tensor):
+-            raise ValueError(
+-                "RateLimitedJointPositionAction requires use_default_offset=True"
+-            )
+-        if (
+-            len(cfg.min_target) != self.action_dim
+-            or len(cfg.max_target) != self.action_dim
+-        ):
+-            raise ValueError(
+-                "min_target/max_target must match the resolved joint count"
+-            )
+-        self._q_min = torch.tensor(
+-            cfg.min_target, dtype=self._offset.dtype, device=self.device
+-        )[None, :]
+-        self._q_max = torch.tensor(
+-            cfg.max_target, dtype=self._offset.dtype, device=self.device
+-        )[None, :]
+-        if torch.any(self._q_min >= self._q_max):
+-            raise ValueError("min_target must be strictly below max_target")
+-        if not (0.0 < cfg.max_delta_rad < math.radians(5.0)):
+-            raise ValueError(
+-                "max_delta_rad must be positive and strictly below 5 degrees"
+-            )
+-        self._last_target = torch.minimum(
+-            torch.maximum(self._offset.clone(), self._q_min), self._q_max
+-        )
++        if self.action_dim != 12 or not isinstance(self._offset, torch.Tensor):
++            raise ValueError("Go1 safety requires 12 joints and use_default_offset=True")
++        from unitree_rl_lab.assets.robots.go1 import GO1_SDK_JOINTS
++        if list(self._joint_names) != list(GO1_SDK_JOINTS):
++            raise ValueError("Go1 safety requires FR/FL/RR/RL hip/thigh/calf order")
++        if list(cfg.min_target) != Q_MIN or list(cfg.max_target) != Q_MAX:
++            raise ValueError("Go1 safety bounds must match the T2 joint contract")
++        if not (FLOAT_GUARD_RAD < cfg.max_delta_rad <= STEP_LIMIT_RAD):
++            raise ValueError("Target delta must be positive and at most 5 degrees")
++        if cfg.clip is not None or math.isfinite(cfg.raw_action_clip):
++            raise ValueError("Use only T2 target limits; raw action clipping must be disabled")
++        if cfg.collision_check not in ("none", "mujoco"):
++            raise ValueError("collision_check must be 'none' or 'mujoco'")
++        self._q_min = torch.tensor(Q_MIN, device=self.device)[None, :] + FLOAT_GUARD_RAD
++        self._q_max = torch.tensor(Q_MAX, device=self.device)[None, :] - FLOAT_GUARD_RAD
++        self._torque_limits = torch.tensor(TORQUE_LIMITS, device=self.device)[None, :]
++        self._kp = self._asset.data.default_joint_stiffness[:, self._joint_ids]
++        self._kd = self._asset.data.default_joint_damping[:, self._joint_ids]
++        self._last_target = self._offset.clone().clamp(self._q_min, self._q_max)
+         self._requested_target = self._last_target.clone()
++        self.safety_metrics = {
++            name: torch.zeros(self.num_envs, device=self.device)
++            for name in ("bound_clip", "step_clip", "nonfinite_reject", "torque_reject",
++                         "collision_reject", "accepted", "exact_collision_check")
++        }
++        self._collision_checker = None
++        if cfg.collision_check == "mujoco":
++            from pathlib import Path
++            from unitree_rl_lab.assets.robots.go1 import GO1_ASSET_DIR
++            from .safety_reference.collision_checker import CollisionChecker
++            reference = Path(GO1_ASSET_DIR) / "reference"
++            pairs = reference / "t2_collision_pairs.csv"
++            expected = {
++                "go1.xml": "d5a7466784c8e72fd174cc7fa5a92754a1a0a6d458a1dec79e7ca0abc9525c4a",
++                "scene.xml": "eceb4231bf2a3b0a190296963b38b904ed77dc14f5770bbcdd67fb0be8c49374",
++                "t2_collision_pairs.csv": "5ef3f72b624ad08c1495407f958617c1dd73f7872227997cfaf46c37ed5ea987",
++            }
++            for filename, digest in expected.items():
++                if hashlib.sha256((reference / filename).read_bytes()).hexdigest() != digest:
++                    raise ValueError(f"T2 collision reference differs: {filename}")
++            self._collision_checker = CollisionChecker(str(reference / "scene.xml"), str(pairs))
++            if self._collision_checker.joint_names != list(GO1_SDK_JOINTS):
++                raise ValueError("MuJoCo checker joint order differs from action order")
++            if len(self._collision_checker.pairs) != 655:
++                raise ValueError("Expected 655 checked T2 collision pairs")
++            self.safety_metrics["exact_collision_check"].fill_(1.0)
++        print(f"[GO1 ACTION SAFETY] raw_clip=disabled; target_step={math.degrees(cfg.max_delta_rad):g}deg max; "
++              f"bounds=T2; torque_reject={cfg.check_torques}; collision_check={cfg.collision_check}")
+ 
+     @property
+     def requested_target(self) -> torch.Tensor:
+         return self._requested_target
+ 
++    def export_safety_config(self):
++        """Preserve exact contractual limits after the generic 3-digit export."""
++        return {
++            "min_target": list(Q_MIN), "max_target": list(Q_MAX),
++            "max_delta_rad": self.cfg.max_delta_rad,
++            "raw_action_clip": math.inf,
++            "float_guard_rad": FLOAT_GUARD_RAD,
++            "torque_limits_nm": list(TORQUE_LIMITS),
++            "check_torques": self.cfg.check_torques,
++            "collision_check": self.cfg.collision_check,
++        }
++
+     def process_actions(self, actions: torch.Tensor):
+-        super().process_actions(
+-            torch.clamp(actions, -self.cfg.raw_action_clip, self.cfg.raw_action_clip)
+-        )
++        super().process_actions(actions)
+         self._requested_target = self._processed_actions.clone()
+-        requested = torch.minimum(
+-            torch.maximum(self._processed_actions, self._q_min), self._q_max
++        candidate, finite, bound_clip, step_clip = candidate_targets(
++            self._requested_target, self._last_target,
++            self._q_min, self._q_max, self.cfg.max_delta_rad,
+         )
+-        delta = torch.clamp(
+-            requested - self._last_target,
+-            -self.cfg.max_delta_rad,
+-            self.cfg.max_delta_rad,
++        collision_ok = torch.ones_like(finite)
++        if self._collision_checker is not None:
++            # Exact reference implementation: CPU sweep at 0.1 degree, 655 pairs.
++            # This explicit mode can be expensive with thousands of PPO envs.
++            previous_cpu = self._last_target.detach().cpu().numpy()
++            candidate_cpu = candidate.detach().cpu().numpy()
++            for index in finite.nonzero(as_tuple=False).flatten().tolist():
++                collision_ok[index] = self._collision_checker.check_transition(
++                    previous_cpu[index], candidate_cpu[index]
++                )
++        torque_ok = torch.ones_like(finite)
++        if self.cfg.check_torques:
++            torque_ok, _ = torque_acceptance(
++                candidate, self._asset.data.joint_pos[:, self._joint_ids],
++                self._asset.data.joint_vel[:, self._joint_ids],
++                self._kp, self._kd, self._torque_limits,
++            )
++        self._processed_actions, accepted = accept_targets(
++            candidate, self._last_target, finite, torque_ok, collision_ok
+         )
+-        self._processed_actions = self._last_target + delta
+         self._last_target.copy_(self._processed_actions)
++        values = {
++            "bound_clip": bound_clip, "step_clip": step_clip,
++            "nonfinite_reject": ~finite,
++            "collision_reject": finite & ~collision_ok,
++            "torque_reject": finite & collision_ok & ~torque_ok,
++            "accepted": accepted,
++        }
++        for name, value in values.items():
++            self.safety_metrics[name].copy_(value)
+ 
+     def reset(self, env_ids: Sequence[int] | None = None) -> None:
+         super().reset(env_ids)
+-        if env_ids is None:
+-            self._last_target[:] = torch.minimum(
+-                torch.maximum(self._offset, self._q_min), self._q_max
+-            )
+-        else:
+-            self._last_target[env_ids] = torch.minimum(
+-                torch.maximum(self._offset[env_ids], self._q_min), self._q_max
+-            )
+         ids = slice(None) if env_ids is None else env_ids
++        # SafetyNode seeds last_safe_q from the first measured LowState.
++        measured = self._asset.data.joint_pos[:, self._joint_ids]
++        self._last_target[ids] = measured[ids].clamp(self._q_min, self._q_max)
+         self._requested_target[ids] = self._last_target[ids]
+         self._processed_actions[ids] = self._last_target[ids]
++        for name, value in self.safety_metrics.items():
++            if name != "exact_collision_check":
++                value[ids] = 0
+ 
+ 
+ @configclass
+ class RateLimitedJointPositionActionCfg(JointPositionActionCfg):
+     class_type: type = RateLimitedJointPositionAction
+-    max_delta_rad: float = math.radians(4.5)
+-    raw_action_clip: float = 1.0
+-    min_target: tuple[float, ...] = ()
+-    max_target: tuple[float, ...] = ()
++    max_delta_rad: float = STEP_LIMIT_RAD
++    # Compatibility with older diagnostic scripts; inf explicitly disables it.
++    raw_action_clip: float = math.inf
++    min_target: tuple[float, ...] = tuple(Q_MIN)
++    max_target: tuple[float, ...] = tuple(Q_MAX)
++    check_torques: bool = True
++    collision_check: str = "none"
+diff --git a/source/unitree_rl_lab/unitree_rl_lab/tasks/locomotion/robots/go1/agents.py b/source/unitree_rl_lab/unitree_rl_lab/tasks/locomotion/robots/go1/agents.py
+index 72b598a..c2aa673 100644
+--- a/source/unitree_rl_lab/unitree_rl_lab/tasks/locomotion/robots/go1/agents.py
++++ b/source/unitree_rl_lab/unitree_rl_lab/tasks/locomotion/robots/go1/agents.py
+@@ -13,6 +13,7 @@ class Go1FlatPPORunnerCfg(BasePPORunnerCfg):
+     max_iterations = 15000
+     save_interval = 200
+     empirical_normalization = False
++    clip_actions = None  # Physical target limits live in the Go1 action term.
+     policy = RslRlPpoActorCriticCfg(
+         init_noise_std=0.6,
+         actor_obs_normalization=True,
+diff --git a/source/unitree_rl_lab/unitree_rl_lab/tasks/locomotion/robots/go1/commands.py b/source/unitree_rl_lab/unitree_rl_lab/tasks/locomotion/robots/go1/commands.py
+index 252eb8a..27ce15c 100644
+--- a/source/unitree_rl_lab/unitree_rl_lab/tasks/locomotion/robots/go1/commands.py
++++ b/source/unitree_rl_lab/unitree_rl_lab/tasks/locomotion/robots/go1/commands.py
+@@ -22,6 +22,7 @@ class Go1VelocityCommand(UniformVelocityCommand):
+ 
+     def __init__(self, cfg, env):
+         super().__init__(cfg, env)
++        self._go1_env = env
+         self._metric_steps = torch.zeros(self.num_envs, device=self.device)
+         for name in (
+             "velocity_x",
+@@ -30,6 +31,9 @@ class Go1VelocityCommand(UniformVelocityCommand):
+             "command_angular_velocity_z",
+         ):
+             self.metrics[name] = torch.zeros(self.num_envs, device=self.device)
++        for name in ("bound_clip", "step_clip", "nonfinite_reject", "torque_reject",
++                     "collision_reject", "accepted", "exact_collision_check"):
++            self.metrics["safety_" + name] = torch.zeros(self.num_envs, device=self.device)
+ 
+     def _update_metrics(self):
+         self._metric_steps += 1
+@@ -46,6 +50,11 @@ class Go1VelocityCommand(UniformVelocityCommand):
+             "angular_velocity_z": self.robot.data.root_ang_vel_b[:, 2],
+             "command_angular_velocity_z": self.command[:, 2],
+         }
++        manager = getattr(self._go1_env, "action_manager", None)
++        if manager is not None:
++            term = manager.get_term("JointPositionAction")
++            for name, value in term.safety_metrics.items():
++                samples["safety_" + name] = value
+         for name, sample in samples.items():
+             self.metrics[name] += (sample - self.metrics[name]) / self._metric_steps
+ 
+diff --git a/source/unitree_rl_lab/unitree_rl_lab/tasks/locomotion/robots/go1/velocity_env_cfg.py b/source/unitree_rl_lab/unitree_rl_lab/tasks/locomotion/robots/go1/velocity_env_cfg.py
+index 92b6a97..1ec8ba9 100644
+--- a/source/unitree_rl_lab/unitree_rl_lab/tasks/locomotion/robots/go1/velocity_env_cfg.py
++++ b/source/unitree_rl_lab/unitree_rl_lab/tasks/locomotion/robots/go1/velocity_env_cfg.py
+@@ -1,6 +1,6 @@
+ """Flat-only Go1 PPO task for Hackathon T3 (Isaac Lab 2.3 / Isaac Sim 5.x).
+-This environment models a simplified T2 joint target clamp/rate limit, not the
+-collision-aware Safety Block. The Go1 USD matches the MJCF mass/inertias/geometry;
++Default PPO batches T2 joint/step/torque checks on GPU; optional MuJoCo mode also
++checks collision sweeps. The Go1 USD matches the MJCF mass/inertias/geometry;
+ solver behavior still requires MuJoCo sim-to-sim validation before submission.
+ """
+ 
+@@ -47,21 +47,19 @@ from unitree_rl_lab.tasks.locomotion.robots.go2.velocity_env_cfg import (
+ from .actions import RateLimitedJointPositionActionCfg
+ from .commands import Go1VelocityCommandCfg
+ from .physics import validate_go1_mjcf_physics
++from .safety_reference.joint_limits import Q_MAX, Q_MIN, STEP_LIMIT_RAD
+ from .stability import base_too_low
+ from .terrain import Go1TerrainImporter
+ 
+ # SDK/T2 joint order: FR, FL, RR, RL; hip, thigh, calf per leg.
+ assert len(GO1_SDK_JOINTS) == 12
+-# Scale Go2's linear command schedule (vx limit 1.0 m/s) to T3's 0.6 m/s.
+-GO1_MAX_SPEED = 0.6
+-GO1_LINEAR_SPEED_SCALE = GO1_MAX_SPEED / 1.0
+-# Use stricter margins than the T2 contractual limits. This is not a
+-# guarantee of collision freedom: only the full Safety Block can give that.
+-# Keep right hips slightly abducted (negative) and left hips slightly
+-# abducted (positive). This prevents splaying/crossing
+-# exploits. Self-collisions are now enabled with MJCF-compatible body filters.
+-JOINT_MIN = (-0.32, 0.05, -2.60, +0.03, 0.05, -2.60) * 2
+-JOINT_MAX = (-0.03, 2.25, -1.00, +0.32, 2.25, -1.00) * 2
++# Preserve the v3/Go2 curriculum start, increment and success conditions.
++# Extend only the longitudinal cap for training headroom; official T3 is <=0.6.
++GO1_JUDGE_MAX_SPEED = 0.6
++GO1_MAX_SPEED = 0.7
++GO1_LINEAR_SPEED_SCALE = GO1_JUDGE_MAX_SPEED / 1.0
++JOINT_MIN = tuple(Q_MIN)
++JOINT_MAX = tuple(Q_MAX)
+ 
+ 
+ @configclass
+@@ -135,11 +133,13 @@ class Go1ActionsCfg:
+             ".*_calf_joint": 0.35,
+         },
+         use_default_offset=True,
+-        clip=None,  # Raw actions are clipped before affine scaling by our action term.
+-        raw_action_clip=1.0,
+-        max_delta_rad=math.radians(4.5),
++        clip=None,
++        raw_action_clip=math.inf,  # No extra +/-1 envelope before affine scaling.
++        max_delta_rad=STEP_LIMIT_RAD,
+         min_target=JOINT_MIN,
+         max_target=JOINT_MAX,
++        check_torques=True,
++        collision_check="none",  # Full CPU reference sweep is enabled by evaluation.
+     )
+ 
+ 
+@@ -191,7 +191,7 @@ class Go1RewardsCfg(Go2RewardsCfg):
+ 
+ @configclass
+ class Go1CurriculumCfg(Go2CurriculumCfg):
+-    """Use Go2 conditions with an increment scaled to Go1's maximum speed."""
++    """Keep Go2 conditions and the v3 nominal 0.06 m/s increment."""
+ 
+     terrain_levels: CurrTerm | None = None
+     lin_vel_cmd_levels = CurrTerm(
+diff --git a/source/unitree_rl_lab/unitree_rl_lab/utils/export_deploy_cfg.py b/source/unitree_rl_lab/unitree_rl_lab/utils/export_deploy_cfg.py
+index 74e7787..0448ce9 100644
+--- a/source/unitree_rl_lab/unitree_rl_lab/utils/export_deploy_cfg.py
++++ b/source/unitree_rl_lab/unitree_rl_lab/utils/export_deploy_cfg.py
+@@ -113,5 +113,11 @@ def export_deploy_cfg(env: ManagerBasedRLEnv, log_dir):
+     if not isinstance(cfg, dict):
+         cfg = class_to_dict(cfg)
+     cfg = format_value(cfg)
++    # Go1's contractual joint/step limits must not be rounded to 3 digits:
++    # e.g. 5 degrees -> 0.0873 rad would exceed the T2 per-command cap.
++    # Existing action terms (including Go2) do not provide this optional hook.
++    for action_name, action_term in env.action_manager._terms.items():
++        if hasattr(action_term, "export_safety_config"):
++            cfg["actions"][action_name].update(action_term.export_safety_config())
+     with open(filename, "w") as f:
+         yaml.dump(cfg, f, default_flow_style=None, sort_keys=False)
+diff --git a/tests/test_go1_training.py b/tests/test_go1_training.py
+index 8784ce3..4a61ab6 100644
+--- a/tests/test_go1_training.py
++++ b/tests/test_go1_training.py
+@@ -112,7 +112,7 @@ def load_config_contracts():
+                 isinstance(node, ast.Assign)
+                 and any(
+                     isinstance(target, ast.Name)
+-                    and target.id in {"GO1_MAX_SPEED", "GO1_LINEAR_SPEED_SCALE"}
++                    and target.id in {"GO1_MAX_SPEED", "GO1_JUDGE_MAX_SPEED", "GO1_LINEAR_SPEED_SCALE"}
+                     for target in node.targets
+                 )
+             )
+@@ -159,20 +159,22 @@ class ConfigTests(unittest.TestCase):
+             ["trunk", ".*_hip", ".*_thigh", ".*_calf"],
+         )
+ 
+-    def test_linear_commands_scale_with_maximum_speed(self):
++    def test_nominal_go2_schedule_is_preserved_with_longitudinal_headroom(self):
+         go1, go2 = (
+             self.cfg.Go1CommandsCfg().base_velocity,
+             self.cfg.CommandsCfg().base_velocity,
+         )
+-        scale = self.cfg.GO1_MAX_SPEED / go2.limit_ranges.lin_vel_x[1]
++        scale = self.cfg.GO1_JUDGE_MAX_SPEED / go2.limit_ranges.lin_vel_x[1]
+         for ranges_name in ("ranges", "limit_ranges"):
+             for axis in ("lin_vel_x", "lin_vel_y"):
++                if ranges_name == "limit_ranges" and axis == "lin_vel_x":
++                    continue
+                 expected = [v * scale for v in getattr(getattr(go2, ranges_name), axis)]
+                 self.assertEqual(
+                     list(getattr(getattr(go1, ranges_name), axis)), expected
+                 )
+         self.assertEqual(go1.ranges.lin_vel_x, (-0.06, 0.06))
+-        self.assertEqual(go1.limit_ranges.lin_vel_x, (-0.6, 0.6))
++        self.assertEqual(go1.limit_ranges.lin_vel_x, (-0.7, 0.7))
+         self.assertEqual(go1.ranges.ang_vel_z, (-1.0, 1.0))
+         self.assertEqual(go1.rel_standing_envs, 0.1)
+         self.assertTrue(go1.debug_vis)
+@@ -238,19 +240,20 @@ class ConfigTests(unittest.TestCase):
+             ),
+         )
+         term = self.cfg.Go1CurriculumCfg().lin_vel_cmd_levels
+-        for _ in range(15):
++        for level in range(15):
+             env.command_manager = NS(get_term=lambda _: NS(cfg=go1))
+             term.func(env, [0, 1, 2, 3], **term.params)
+             env.command_manager = NS(get_term=lambda _: NS(cfg=go2))
+             self.shared.lin_vel_cmd_levels(env, [0, 1, 2, 3])  # unmodified Go2 default
+-            self.assertAlmostEqual(
+-                go1.ranges.lin_vel_x[1] / 0.6, go2.ranges.lin_vel_x[1], places=5
+-            )
++            if level < 9:
++                self.assertAlmostEqual(
++                    go1.ranges.lin_vel_x[1] / 0.6, go2.ranges.lin_vel_x[1], places=5
++                )
+             self.assertAlmostEqual(
+                 go1.ranges.lin_vel_y[1] / 0.6, go2.ranges.lin_vel_y[1], places=5
+             )
+-            self.assertLessEqual(go1.ranges.lin_vel_x[1], 0.6 + 1e-7)
+-        self.assertAlmostEqual(go1.ranges.lin_vel_x[1], 0.6, places=6)
++            self.assertLessEqual(go1.ranges.lin_vel_x[1], 0.7 + 1e-7)
++        self.assertAlmostEqual(go1.ranges.lin_vel_x[1], 0.7, places=6)
+         self.assertAlmostEqual(go2.ranges.lin_vel_x[1], 1.0, places=6)
+ 
+     def test_height_threshold_boundary(self):
+@@ -382,6 +385,15 @@ class CommandTests(unittest.TestCase):
+         axial_z = -2 * quat[:, 0] * quat[:, 2]
+         torch.testing.assert_close(axial_z, torch.tensor([-1.0, 1.0, 1.0]))
+ 
++    def test_safety_metrics_are_episode_means(self):
++        metrics = {"torque_reject": torch.tensor([1., 0.]),
++                   "exact_collision_check": torch.tensor([0., 0.])}
++        self.env.action_manager = NS(get_term=lambda _: NS(safety_metrics=metrics))
++        self.term._update_metrics()
++        metrics["torque_reject"].zero_()
++        self.term._update_metrics()
++        torch.testing.assert_close(self.term.metrics["safety_torque_reject"], torch.tensor([.5, 0.]))
++
+     def test_both_marker_pairs_update_and_visibility_toggles(self):
+         self.term.command[:, 2] = 1.0
+         self.term.robot.data.root_ang_vel_b[:, 2] = -0.5

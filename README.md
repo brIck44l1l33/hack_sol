@@ -472,7 +472,7 @@ Safety Block обязан обеспечить:
 
 ## T3 — Ходьба с RL-политикой (30 баллов)
 
-> 📁 **Решение:** [`src/go1_rl_controller/`](src/go1_rl_controller/), веса — [`models/`](models/), материалы обучения — [`training/`](training/); команды идут через [`src/go1_safety/`](src/go1_safety/)
+> 📁 **Решение:** [`src/go1_rl_controller/`](src/go1_rl_controller/), веса — [`models/`](models/), материалы обучения — [`training/`](training/); команды идут через [`src/go1_safety/`](src/go1_safety/); Подтверждение самостоятельного обучения: [`src/go1_rl_controller/README.md`](src/go1_rl_controller/README.md)
 
 **Цель:** реализовать ходьбу Go1 с помощью **RL-политики**, которая превращает заданную скорость в низкоуровневые команды суставам.
 
