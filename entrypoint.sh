@@ -11,7 +11,7 @@ if [[ "$TASK" == "ping" ]]; then
   # T3: собственная политика Go1, ONNX CPU + обязательный Safety Block.
   # Журналы обучения для подтверждения дополнительных баллов добавляются отдельно.
   cat <<'JSON'
-{"protocol_version": "1.0", "supported_tasks": ["T2", "T3"], "self_trained_rl": true, "preferred_speed_mps": 0.3}
+{"protocol_version": "1.0", "supported_tasks": ["T2", "T3"], "self_trained_rl": true, "preferred_speed_mps": 0.6}
 JSON
   exit 0
 fi

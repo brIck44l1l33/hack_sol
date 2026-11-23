@@ -100,8 +100,12 @@ class ControllerNode(Node):
         except (ValueError, TypeError, OverflowError):
             self.state = None
             return
+        first_state = self.state_received_at is None or self.state_received_at <= 0
         self.state = state
         self.state_received_at = self.now_s()
+        if first_state:
+            self.get_logger().info(
+                f'T3 state received: sim_time_s={self.state_received_at:.9f}')
 
     def on_safe_command(self, msg):
         try:
@@ -122,8 +126,15 @@ class ControllerNode(Node):
         if not np.isfinite(values).all():
             values.fill(0)
             self.get_logger().warning('Invalid cmd_vel; requested zero velocity')
+        command_changed = not np.array_equal(values, self.command)
         self.command = values
         self.command_received_at = self.now_s()
+        if command_changed or not getattr(self, '_t3_command_trace_logged', False):
+            self.get_logger().info(
+                f'T3 command received: sim_time_s={self.command_received_at:.9f}; '
+                f'vx={float(values[0]):.6f}; vy={float(values[1]):.6f}; '
+                f'wz={float(values[2]):.6f}')
+            self._t3_command_trace_logged = self.command_received_at > 0
 
     def on_timer(self):
         now = self.now_s()
@@ -170,7 +181,10 @@ class ControllerNode(Node):
                 'Safety Block will retain its last safe target')
             return
         if self.controller.phase != self.last_phase:
-            self.get_logger().info(f'Controller phase: {self.controller.phase}')
+            # T3 startup trace v1: time is from the controller's ROS clock.
+            self.get_logger().info(
+                f'Controller phase: {self.controller.phase}; sim_time_s={now:.9f}; '
+                f'controller_elapsed_s={now - self.controller.started_at:.9f}')
             self.last_phase = self.controller.phase
         if (self.controller.torque_rejected and
                 (self.last_torque_warning is None or now - self.last_torque_warning >= 1.0)):
