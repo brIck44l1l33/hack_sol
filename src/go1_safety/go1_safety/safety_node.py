@@ -1,6 +1,5 @@
 import copy
 import math
-
 import rclpy
 from rclpy.node import Node
 from rclpy.qos import QoSProfile, ReliabilityPolicy, DurabilityPolicy
@@ -55,6 +54,7 @@ class SafetyNode(Node):
         self.last_safe_cmd = None
         self.last_input_time_sim = None
         self.last_state = None
+        
         # A received desired target is not yet an accepted output command.
         # Only _publish_safe() advances last_safe_q / last_safe_cmd.
         self._desired_cmd = None
