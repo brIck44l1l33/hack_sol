@@ -26,7 +26,13 @@ def generate_launch_description():
                 'expect_topics': ['/imu/data', '/scan', '/camera/image_raw', '/camera_left/image_raw'],
             }],
         ),
-
+        Node(
+            package='go1_aruco',
+            executable='detector_node',
+            name='aruco_detector',
+            output='screen',
+            parameters=[{'use_sim_time': use_sim_time}],
+        ),
         # Пример реального узла:
         # Node(
         #     package='<пакет>',

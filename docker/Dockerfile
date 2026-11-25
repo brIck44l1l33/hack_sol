@@ -14,7 +14,10 @@ SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
 # ---- 0. Установка Python-зависимостей (T2) ------------------------------------------
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends python3-pip \
+    && apt-get install -y --no-install-recommends \
+        python3-pip \
+        python3-opencv \
+        ros-humble-cv-bridge \
     && rm -rf /var/lib/apt/lists/* \
     && pip3 install --no-cache-dir mujoco==3.3.7
 
