@@ -65,7 +65,8 @@ class CollisionChecker:
             self.data.qpos[self.base_qpos + 3:self.base_qpos + 7] = (1.0, 0.0, 0.0, 0.0)
         for k, adr in enumerate(self.joint_qpos):
             self.data.qpos[adr] = q12[k]
-        mujoco.mj_forward(self.model, self.data)
+        # mj_fwdPosition даёт кинематику и контакты; полный mj_forward нам не нужен.
+        mujoco.mj_fwdPosition(self.model, self.data)
 
     def check_config(self, q12) -> bool:
         self._set_q(q12)

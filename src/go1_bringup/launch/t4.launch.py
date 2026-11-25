@@ -1,37 +1,20 @@
-"""T4: Одометрия /odom + TF odom->trunk (пакет go1_odometry).
-
-Сейчас — заглушка для проверки T1. Когда пакет будет готов, замените stub_node
-на реальные узлы (пример закомментирован ниже) и добавьте "T4" в supported_tasks
-в /entrypoint.sh ping.
-"""
+"""T4: sensor odometry and TF odom -> trunk; motion is controlled by Judge."""
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument
-from launch.substitutions import LaunchConfiguration
-from launch_ros.actions import Node
+from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
+from launch.launch_description_sources import PythonLaunchDescriptionSource
+from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
+from launch_ros.substitutions import FindPackageShare
 
 
 def generate_launch_description():
-    use_sim_time = LaunchConfiguration('use_sim_time')
     return LaunchDescription([
         DeclareLaunchArgument('use_sim_time', default_value='true'),
-
-        Node(
-            package='go1_bringup',
-            executable='stub_node',
-            name='t4_stub',
-            output='screen',
-            parameters=[{
-                'use_sim_time': use_sim_time,
-                'task': 'T4',
-                'expect_topics': ['/imu/data', '/scan', '/joint_states'],
-            }],
+        IncludeLaunchDescription(
+            PythonLaunchDescriptionSource(PathJoinSubstitution([
+                FindPackageShare('go1_odometry'), 'launch', 't4_odometry.launch.py',
+            ])),
+            launch_arguments={
+                'use_sim_time': LaunchConfiguration('use_sim_time'),
+            }.items(),
         ),
-
-        # Пример реального узла:
-        # Node(
-        #     package='<пакет>',
-        #     executable='<узел>',
-        #     output='screen',
-        #     parameters=[{'use_sim_time': use_sim_time}],
-        # ),
     ])

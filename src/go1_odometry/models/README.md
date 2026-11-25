@@ -1,0 +1,1 @@
+Geometry-only Go1 model derived from the provided go1_description xacro. Used only for kinematic validation, never for simulation, actuation or TF publication. Dimensions: hip origins +/-0.1881, +/-0.04675; lateral offset +/-0.08; thigh/calf 0.213; foot radius 0.02 m. The live robot_description is checked against these joint origins and axes.
