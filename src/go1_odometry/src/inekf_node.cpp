@@ -6,6 +6,7 @@
 #include <gazebo_msgs/msg/contacts_state.hpp>
 #include <geometry_msgs/msg/accel_with_covariance_stamped.hpp>
 #include <geometry_msgs/msg/twist_with_covariance_stamped.hpp>
+#include <geometry_msgs/msg/pose_with_covariance_stamped.hpp>
 #include <nav_msgs/msg/odometry.hpp>
 #include <map>
 #include <chrono>
@@ -26,6 +27,7 @@ class InvariantNode:public rclcpp::Node {
   rclcpp::Subscription<sensor_msgs::msg::JointState>::SharedPtr joint_sub_;
   rclcpp::Subscription<geometry_msgs::msg::AccelWithCovarianceStamped>::SharedPtr acceleration_sub_;
   rclcpp::Subscription<geometry_msgs::msg::TwistWithCovarianceStamped>::SharedPtr lidar_sub_;
+  rclcpp::Subscription<geometry_msgs::msg::PoseWithCovarianceStamped>::SharedPtr height_sub_;
   std::array<rclcpp::Subscription<gazebo_msgs::msg::ContactsState>::SharedPtr,4> contact_subs_;
   rclcpp::TimerBase::SharedPtr timer_,diagnostic_timer_;
   double delay_=.02,previous_clock_=-1,last_kinematics_=-1,last_output_=-1;
@@ -71,6 +73,12 @@ class InvariantNode:public rclcpp::Node {
     if(msg->header.frame_id!="trunk"||!fresh(now().seconds(),t,.3)||!a.allFinite()||!std::isfinite(variance)||variance<0){++rejected_;return;}
     auto& sample=pending_[key(msg->header.stamp)];sample.time=t;sample.acceleration=a;sample.variance=variance;
     acceleration_received_=t;pair(key(msg->header.stamp));
+  }
+  void height(geometry_msgs::msg::PoseWithCovarianceStamped::ConstSharedPtr msg){
+    clockCheck();double t=seconds(msg->header.stamp),z=msg->pose.pose.position.z,variance=msg->pose.covariance[14];
+    if(msg->header.frame_id!="odom"||!fresh(now().seconds(),t,.2)||!std::isfinite(z)||std::abs(z)>1.||
+       !std::isfinite(variance)||variance<=0||variance>.04){++rejected_;return;}
+    DorabEvent e;e.kind=DorabEventKind::Height;e.time=t;e.height=z;e.height_variance=variance;insert(e);
   }
   void contact(int leg,gazebo_msgs::msg::ContactsState::ConstSharedPtr msg){
     double t=seconds(msg->header.stamp);if(!fresh(now().seconds(),t))return;
@@ -129,9 +137,11 @@ class InvariantNode:public rclcpp::Node {
       {"foot_sigma",&config_.foot_sigma},{"maximum_support_tilt_rad",&config_.max_tilt},{"minimum_support_height_m",&config_.min_height},
       {"maximum_support_height_m",&config_.max_height},{"history_length",&config_.history},{"max_imu_extrapolation_s",&config_.max_imu_extrapolation},
       {"lidar_gate_sigma",&config_.lidar_gate},{"contact_gate_sigma",&config_.contact_gate},{"slip_speed_mps",&config_.slip_speed},
-      {"slip_hold_s",&config_.slip_hold},{"flat_ground_sigma_m",&config_.flat_ground_sigma},{"unknown_accel_noise",&config_.unknown_accel_noise}})
+      {"slip_hold_s",&config_.slip_hold},{"flat_ground_sigma_m",&config_.flat_ground_sigma},{"unknown_accel_noise",&config_.unknown_accel_noise},
+      {"support_height_sigma_m",&config_.support_height_sigma},{"height_gate_sigma",&config_.height_gate}})
       *p.second=declare_parameter(p.first,*p.second);
-    config_.flat_ground=declare_parameter("use_flat_ground",true);config_.validate();
+    config_.flat_ground=declare_parameter("use_flat_ground",true);
+    config_.use_support_height=declare_parameter("use_support_height",true);config_.validate();
     delay_=declare_parameter("processing_delay_s",.02);double rate=declare_parameter("frequency",50.);
     if(!std::isfinite(rate)||rate<20||rate>200||!std::isfinite(delay_)||delay_<0||delay_>.1)throw std::runtime_error("invalid InEKF rate/delay");
     timeline_=std::make_unique<DorabTimeline>(config_);
@@ -140,6 +150,9 @@ class InvariantNode:public rclcpp::Node {
     diagnostic_=create_publisher<diagnostic_msgs::msg::DiagnosticArray>("/diagnostics",10);
     imu_sub_=create_subscription<sensor_msgs::msg::Imu>("/t4/imu",100,std::bind(&InvariantNode::imu,this,std::placeholders::_1));
     acceleration_sub_=create_subscription<geometry_msgs::msg::AccelWithCovarianceStamped>("/t4/imu_accel",100,std::bind(&InvariantNode::acceleration,this,std::placeholders::_1));
+    if(config_.use_support_height&&config_.flat_ground)
+      height_sub_=create_subscription<geometry_msgs::msg::PoseWithCovarianceStamped>("/t4/body_height",50,
+          std::bind(&InvariantNode::height,this,std::placeholders::_1));
     joint_sub_=create_subscription<sensor_msgs::msg::JointState>("/joint_states",rclcpp::SensorDataQoS(),[this](sensor_msgs::msg::JointState::ConstSharedPtr m){
       double t=seconds(m->header.stamp);if(!fresh(now().seconds(),t))return;auto sample=jointSample(t,m->name,m->position,m->velocity);if(sample)joints_.add(*sample);
     });
@@ -150,13 +163,17 @@ class InvariantNode:public rclcpp::Node {
     timer_=rclcpp::create_timer(get_node_base_interface(),get_node_timers_interface(),get_clock(),rclcpp::Duration(period),std::bind(&InvariantNode::publish,this));
     diagnostic_timer_=rclcpp::create_timer(get_node_base_interface(),get_node_timers_interface(),get_clock(),rclcpp::Duration(std::chrono::seconds(1)),[this]{
       const auto& s=timeline_->state();double t=now().seconds();
-      int level=!fresh(t,last_output_,.15)?2:((s.supports()==0&&s.lidarAge()>.2)||s.imuAge()>.1?1:0);
+      int level=!fresh(t,last_output_,.15)?2:((s.supports()==0&&s.lidarAge()>.2)||s.imuAge()>.1||s.verticalSource()=="inertial_only"?1:0);
       V3 bg=s.gyroBias(),ba=s.accelBias();
       std::ostringstream text;text<<"algorithm=contact_aided_riekf version="<<GO1_ODOMETRY_VERSION<<" supports="<<s.supports()
         <<" flat_ground_observed="<<s.groundObserved()<<" accel="<<fresh(t,acceleration_received_)
         <<" bg="<<bg.transpose()<<" ba="<<ba.transpose()<<" replay="<<timeline_->delayed<<" too_old="<<timeline_->too_old
         <<" rejected="<<rejected_<<" unpaired="<<unpaired_<<" contact_rejected="<<s.rejected_contacts<<" lidar_rejected="<<s.rejected_lidar
-        <<" lidar_recoveries="<<s.lidar_recoveries;
+        <<" lidar_recoveries="<<s.lidar_recoveries
+        <<" vertical_source="<<s.verticalSource()<<" height_age="<<s.heightAge()<<" height_updates="<<s.height_updates
+        <<" height_rejected="<<s.height_rejected<<" height_recoveries="<<s.height_recoveries
+        <<" height_redundant="<<s.height_redundant<<" vz_odom="<<s.verticalVelocity()
+        <<" acceleration_world_z="<<s.worldAcceleration().z();
       diag(diagnostic_,now(),"go1_t4/inekf",level,text.str());
     });
     RCLCPP_INFO(get_logger(),"T4 _dorab: contact-aided right-invariant EKF; output /t4/filtered; no command publisher");

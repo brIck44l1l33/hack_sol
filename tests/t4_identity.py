@@ -6,8 +6,8 @@ import json
 from pathlib import Path
 import xml.etree.ElementTree as ET
 
-EXPECTED_VERSION='0.4.1'
-SUPPORTED_VERSIONS=('0.3.2','0.4.0','0.4.1')
+EXPECTED_VERSION='0.4.2'
+SUPPORTED_VERSIONS=('0.3.2','0.4.0','0.4.1','0.4.2')
 EXPECTED_ALGORITHM='contact_position_interval'
 
 
@@ -25,6 +25,8 @@ def read_identity(root='/opt/solution'):
     if fusion=='contact_aided_riekf':
         selected += [fusion_source,package/'src/inekf_core.cpp',package/'include/go1_odometry/inekf_core.hpp']
         selected += sorted((package/'vendor/inekf').rglob('*.cpp'))+sorted((package/'vendor/inekf').rglob('*.h'))
+    gravity_header=package/'include/go1_odometry/gravity_calibration.hpp'
+    if gravity_header.exists():selected.append(gravity_header)
     digest=hashlib.sha256()
     for path in selected:
         digest.update(str(path.relative_to(root)).encode());digest.update(path.read_bytes())
@@ -32,6 +34,8 @@ def read_identity(root='/opt/solution'):
             'sensor_algorithm':EXPECTED_ALGORITHM if EXPECTED_ALGORITHM in source else 'legacy_or_unknown',
             'independent_height': 'estimateSupportHeight(' in source,
             'acceleration_processing': 'processAcceleration(' in source,
+            'gravity_calibration_capability':gravity_header.exists() and 'StationaryGravity' in source,
+            'supported_height_fusion':fusion_source.exists() and '/t4/body_height' in fusion_source.read_text(),
             'source_sha256':digest.hexdigest(),'probe_schema':'t4_live_v4_acceleration'}
 
 

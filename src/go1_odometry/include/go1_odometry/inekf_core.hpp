@@ -10,15 +10,16 @@ struct DorabConfig {
   double contact_noise=.02,orientation_sigma=.02,foot_sigma=.008;
   double max_tilt=.9,min_height=.08,max_height=.7,history=1.,max_imu_extrapolation=.05;
   double lidar_gate=5.,contact_gate=5.,slip_speed=.2,slip_hold=.15;
-  double flat_ground_sigma=.02,unknown_accel_noise=1.;
-  bool flat_ground=true;
+  double flat_ground_sigma=.02,unknown_accel_noise=1.,support_height_sigma=.05,height_gate=5.;
+  bool flat_ground=true,use_support_height=true;
   void validate() const;
 };
 struct SupportObservation {V3 position=V3::Zero();double confidence=0;};
-enum class DorabEventKind {Imu=0,Kinematics=1,Lidar=2};
+enum class DorabEventKind {Imu=0,Kinematics=1,Lidar=2,Height=3};
 struct DorabEvent {
   double time=0;DorabEventKind kind=DorabEventKind::Imu;
   Q orientation=Q::Identity();V3 omega=V3::Zero(),acceleration=V3::Zero();double acceleration_variance=.01;
+  double height=0.,height_variance=.0025;
   std::array<SupportObservation,4> feet;
   Eigen::Vector2d velocity=Eigen::Vector2d::Zero();Eigen::Matrix2d velocity_covariance=.0016*Eigen::Matrix2d::Identity();
 };
@@ -34,6 +35,8 @@ class DorabCore {
   DorabConfig cfg_;
   std::unique_ptr<inekf::InEKF> filter_;
   double time_=-1,last_imu_=-1,last_lidar_=-1,last_lidar_seen_=-1,ground_center_z_=0,last_feet_time_=-1;
+  double last_height_=-1,last_height_correction_=-1,height_offset_=0,previous_height_=0;
+  bool height_reference_=false;int height_consistency_=0;
   bool initialized_=false,have_ground_=false,have_feet_=false;
   V3 omega_=V3::Zero(),specific_force_=V3(0,0,9.81),linear_acceleration_=V3::Zero();
   Q measured_orientation_=Q::Identity(),previous_feet_orientation_=Q::Identity();
@@ -47,9 +50,11 @@ class DorabCore {
   void kinematics(const DorabEvent& e);
   void lidar(const DorabEvent& e);
   void floorCorrection();
+  void supportHeight(const DorabEvent& event);
   void finiteState() const;
  public:
   uint64_t rejected_contacts=0,rejected_lidar=0,lidar_recoveries=0;
+  uint64_t height_updates=0,height_rejected=0,height_recoveries=0,height_redundant=0;
   explicit DorabCore(const DorabConfig& cfg={});
   DorabCore(const DorabCore& other);
   DorabCore& operator=(const DorabCore& other);
@@ -64,6 +69,12 @@ class DorabCore {
   bool groundObserved() const{return have_ground_&&supports()>0;}
   V3 gyroBias() const;
   V3 accelBias() const;
+  double heightAge() const{return last_height_>=0?time_-last_height_:1e9;}
+  double heightCorrectionAge() const{return last_height_correction_>=0?time_-last_height_correction_:1e9;}
+  std::string verticalSource() const;
+  V3 worldAcceleration() const;
+  double verticalVelocity() const;
+
 };
 
 // Bounded exact replay of recorded events. Delayed lidar corrects at its own

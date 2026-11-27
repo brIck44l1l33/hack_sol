@@ -17,6 +17,8 @@ go1_sensor_odometry:
     # Unsmooth acceleration feeds InEKF; the low-pass channel is diagnostic only.
     acceleration_includes_gravity: true
     acceleration_gravity_mps2: 9.80665
+    # One-time estimate only after independent stationary contact/lidar checks.
+    acceleration_calibrate_gravity_stationary: true
     acceleration_sigma_mps2: 0.1
     acceleration_filter_tau_s: 0.05
     acceleration_max_gap_s: 0.1
