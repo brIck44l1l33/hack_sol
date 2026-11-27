@@ -7,7 +7,7 @@ namespace go1_odom {
 void DorabConfig::validate() const {
   for(double x:{gyro_noise,accel_noise,gyro_bias_noise,accel_bias_noise,contact_noise,orientation_sigma,
       foot_sigma,max_tilt,min_height,max_height,history,max_imu_extrapolation,lidar_gate,contact_gate,
-      slip_speed,slip_hold,flat_ground_sigma,unknown_accel_noise})
+      slip_speed,slip_hold,flat_ground_sigma,unknown_accel_noise,support_height_sigma,height_gate})
     if(!std::isfinite(x)||x<=0)throw std::runtime_error("nonpositive or nonfinite InEKF parameter");
   if(max_tilt>=1.5707963267948966||max_height<=min_height||history>3.||max_imu_extrapolation>.2)
     throw std::runtime_error("invalid InEKF geometry/history bounds");
@@ -29,6 +29,10 @@ DorabCore& DorabCore::operator=(const DorabCore& o){
   previous_feet_=o.previous_feet_;slip_until_=o.slip_until_;lidar_world_=o.lidar_world_;
   previous_lidar_world_=o.previous_lidar_world_;lidar_consistency_=o.lidar_consistency_;
   rejected_contacts=o.rejected_contacts;rejected_lidar=o.rejected_lidar;lidar_recoveries=o.lidar_recoveries;
+  last_height_=o.last_height_;last_height_correction_=o.last_height_correction_;height_offset_=o.height_offset_;
+  previous_height_=o.previous_height_;height_reference_=o.height_reference_;height_consistency_=o.height_consistency_;
+  height_updates=o.height_updates;height_rejected=o.height_rejected;height_recoveries=o.height_recoveries;
+  height_redundant=o.height_redundant;
   return *this;
 }
 bool DorabCore::correct(const Eigen::VectorXd& residual,const Eigen::MatrixXd& H,const Eigen::MatrixXd& N,double gate){
@@ -133,6 +137,48 @@ void DorabCore::floorCorrection(){
     correct(residual,H,N,0.);
   }
 }
+void DorabCore::supportHeight(const DorabEvent& e){
+  // This topic is a supported-foot kinematic height, not GT and not a zero-z prior.
+  // Its own origin is the first supported pose. Preserve the filter's odom gauge
+  // when that first measurement arrives (e.g. after a real initial drop).
+  if(!cfg_.flat_ground||!cfg_.use_support_height)return;
+  auto state=filter_->getState();
+  if(!height_reference_){height_offset_=state.getPosition().z()-e.height;height_reference_=true;}
+  bool consistent=last_height_>=0&&e.time>last_height_&&e.time-last_height_<.15&&
+    std::abs(e.height-previous_height_)<.03+(e.time-last_height_);
+  height_consistency_=consistent?height_consistency_+1:1;
+  previous_height_=e.height;last_height_=e.time;
+  // The same feet already constrain z through their grounded anchor states.
+  // Avoid counting correlated kinematics twice when those constraints are active.
+  if(have_ground_&&supports()>=2&&e.time-last_feet_time_<=.1){++height_redundant;return;}
+  Eigen::MatrixXd H=Eigen::MatrixXd::Zero(1,state.dimP());
+  H.block<1,3>(0,0)=-inekf::skew(state.getPosition()).row(2);H(0,8)=1.;
+  Eigen::VectorXd residual(1);residual[0]=e.height+height_offset_-state.getPosition().z();
+  Eigen::Matrix<double,1,1> N;N(0,0)=std::max(e.height_variance,cfg_.support_height_sigma*cfg_.support_height_sigma);
+  bool accepted=correct(residual,H,N,cfg_.height_gate);
+  if(!accepted){
+    ++height_rejected;
+    if(height_consistency_>=3){
+      // Recover from an overconfident inertial/coasting z only after consistent
+      // supported observations. A single height spike cannot reset the state.
+      auto P=state.getP();P(8,8)+=std::max(.25,residual[0]*residual[0]);P(5,5)+=.25;
+      state.setP(P);filter_->setState(state);
+      accepted=correct(residual,H,N,cfg_.height_gate);
+      if(accepted)++height_recoveries;
+    }
+  }
+  if(accepted){last_height_correction_=e.time;++height_updates;}
+}
+std::string DorabCore::verticalSource() const {
+  if(!initialized_)return "uninitialized";
+  if(cfg_.flat_ground&&have_ground_&&supports()>=2&&time_-last_feet_time_<=.1)return "contact_plane";
+  if(cfg_.flat_ground&&cfg_.use_support_height&&heightCorrectionAge()<=.15)return "supported_height";
+  return "inertial_only";
+}
+V3 DorabCore::worldAcceleration() const {
+  auto state=filter_->getState();return state.getRotation()*(specific_force_-state.getAccelerometerBias())+V3(0,0,-9.81);
+}
+double DorabCore::verticalVelocity() const{return filter_->getState().getVelocity().z();}
 void DorabCore::lidar(const DorabEvent& e){
   auto state=filter_->getState();Eigen::Matrix3d R=state.getRotation();
   Eigen::MatrixXd H=Eigen::MatrixXd::Zero(2,state.dimP());H.block<2,3>(0,3)=R.transpose().topRows<2>();
@@ -167,6 +213,9 @@ void DorabCore::finiteState() const {
 }
 void DorabCore::apply(const DorabEvent& e){
   if(!std::isfinite(e.time)||e.time<0)throw std::runtime_error("invalid InEKF event time");
+  if(e.kind==DorabEventKind::Height&&(!std::isfinite(e.height)||std::abs(e.height)>1.||
+      !std::isfinite(e.height_variance)||e.height_variance<=0||e.height_variance>.04))
+    throw std::runtime_error("invalid supported height/covariance");
   if(e.kind==DorabEventKind::Imu){
     if(!validQuaternion(e.orientation)||!e.omega.allFinite()||!e.acceleration.allFinite()||
        !std::isfinite(e.acceleration_variance)||e.acceleration_variance<0)throw std::runtime_error("invalid InEKF IMU event");
@@ -194,6 +243,8 @@ void DorabCore::apply(const DorabEvent& e){
       for(const auto& foot:e.feet)if(!foot.position.allFinite()||!std::isfinite(foot.confidence)||foot.confidence<0||foot.confidence>1)
         throw std::runtime_error("invalid contact observation");
       kinematics(e);
+    }else if(e.kind==DorabEventKind::Height){
+      supportHeight(e);
     }else{
       if(!e.velocity.allFinite()||!e.velocity_covariance.allFinite()||
          !e.velocity_covariance.isApprox(e.velocity_covariance.transpose(),1e-8)||

@@ -25,3 +25,8 @@ go1_t4_ekf:
     use_flat_ground: true
     flat_ground_sigma_m: 0.02
     unknown_accel_noise: 1.0
+    # Fuse the existing supported-height channel only if contact-plane anchors
+    # cannot constrain z. No output clamp; real vertical motion is preserved.
+    use_support_height: true
+    support_height_sigma_m: 0.05
+    height_gate_sigma: 5.0
