@@ -11,7 +11,7 @@ if [[ "$TASK" == "ping" ]]; then
   # T2: Safety Block; T3: собственная RL-политика ONNX CPU + Safety Block;
   # T4: контактно-инерциальная одометрия InEKF.
   cat <<'JSON'
-{"protocol_version": "1.0", "supported_tasks": ["T4"], "self_trained_rl": false, "preferred_speed_mps": null}
+{"protocol_version": "1.0", "supported_tasks": ["T5"], "self_trained_rl": false, "preferred_speed_mps": null}
 JSON
   exit 0
 fi
