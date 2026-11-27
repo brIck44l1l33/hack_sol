@@ -34,6 +34,11 @@ class ImuAcceleration {
  public:
   std::string status="waiting for acceleration";
   explicit ImuAcceleration(const AccelerationConfig& c={}):config_(c){config_.validate();}
+  void setGravity(double value){
+    if(!std::isfinite(value)||value<9.5||value>10.1)throw std::runtime_error("invalid calibrated gravity");
+    config_.gravity=value;
+  }
+  double gravity() const{return config_.gravity;}
   void reset(){previous_time_=-1;have_filter_=false;status="waiting for acceleration";}
   std::optional<AccelerationEstimate> update(double t,const V3& raw,const V3& omega_imu,
       const Q& world_from_imu,const Eigen::Isometry3d& body_from_imu,

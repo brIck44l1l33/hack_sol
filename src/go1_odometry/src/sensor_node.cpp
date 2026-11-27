@@ -2,6 +2,7 @@
 #include "go1_odometry/ros_helpers.hpp"
 #include "go1_odometry/contact_kinematics.hpp"
 #include "go1_odometry/imu_acceleration.hpp"
+#include "go1_odometry/gravity_calibration.hpp"
 #include <geometry_msgs/msg/accel_with_covariance_stamped.hpp>
 #include <sensor_msgs/msg/joint_state.hpp>
 #include <gazebo_msgs/msg/contacts_state.hpp>
@@ -32,8 +33,11 @@ class SensorNode:public rclcpp::Node {
  rclcpp::TimerBase::SharedPtr diagnostic_timer_,kinematic_timer_;
  ContactKinematicsConfig kinematic_config_;
  ImuAcceleration acceleration_;
+ StationaryGravity gravity_calibration_;V3 acceleration_bias_=V3::Zero();
+ bool calibrate_gravity_=true,verified_stationary_=false;
  rclcpp::Publisher<geometry_msgs::msg::AccelWithCovarianceStamped>::SharedPtr accel_pub_,accel_filtered_pub_;
  double last_acceleration_=-1,acceleration_norm_=0,filtered_acceleration_norm_=0;
+ double raw_acceleration_norm_=0,corrected_acceleration_world_z_=0;
  uint64_t acceleration_processed_=0,acceleration_skipped_=0;
  bool acceleration_valid_=false;
  double last_imu_=-1,last_legs_=-1,last_height_=-1,lidar_time_=-1,lidar_speed_=100,still_since_=-1;
@@ -83,9 +87,18 @@ class SensorNode:public rclcpp::Node {
  void processAcceleration(const sensor_msgs::msg::Imu& msg,const Q& world_from_imu,
                           const Eigen::Isometry3d& body_from_imu){
   double t=seconds(msg.header.stamp);
+  raw_acceleration_norm_=vector(msg.linear_acceleration).norm();
   auto estimate=acceleration_.update(t,vector(msg.linear_acceleration),vector(msg.angular_velocity),
                                    world_from_imu,body_from_imu,msg.linear_acceleration_covariance);
-  if(!estimate){acceleration_valid_=false;++acceleration_skipped_;return;}
+  if(!estimate){acceleration_valid_=false;++acceleration_skipped_;
+   if(!gravity_calibration_.locked)gravity_calibration_.clear();return;}
+  if(calibrate_gravity_){
+   auto g=gravity_calibration_.update(t,vector(msg.linear_acceleration),world_from_imu,acceleration_bias_,
+       verified_stationary_&&fresh(t,last_legs_,.1)&&vector(msg.angular_velocity).norm()<.02&&
+       msg.linear_acceleration_covariance[0]>=0);
+   if(g){acceleration_.setGravity(*g);RCLCPP_INFO(get_logger(),"T4 stationary calibrated gravity %.8f m/s2",*g);}
+  }
+
   geometry_msgs::msg::AccelWithCovarianceStamped body,filtered;
   body.header=msg.header;body.header.frame_id="trunk";
   filtered.header=msg.header;filtered.header.frame_id="odom";
@@ -102,7 +115,7 @@ class SensorNode:public rclcpp::Node {
   filtered.accel.accel.linear.z=estimate->filtered_world.z();
   accel_pub_->publish(body);accel_filtered_pub_->publish(filtered);
   last_acceleration_=t;acceleration_valid_=true;acceleration_norm_=estimate->body.norm();
-  filtered_acceleration_norm_=estimate->filtered_world.norm();++acceleration_processed_;
+  filtered_acceleration_norm_=estimate->filtered_world.norm();corrected_acceleration_world_z_=estimate->world.z();++acceleration_processed_;
  }
  void contactCallback(int leg,gazebo_msgs::msg::ContactsState::ConstSharedPtr m){
   clockReset();double t=seconds(m->header.stamp);if(!fresh(now().seconds(),t))return;
@@ -170,9 +183,9 @@ class SensorNode:public rclcpp::Node {
   }
   const auto& est=*result.estimate;double t=est.time;
   if(t<=last_legs_+1e-6){++waiting_time_;status_="waiting for a new kinematic interval";return;}
-  bool stationary= fresh(t,lidar_time_,.2)&&lidar_speed_<.008&&est.omega.norm()<.02&&est.velocity.head<2>().norm()<.035&&est.supports>=2;
+  bool stationary= fresh(t,lidar_time_,.2)&&lidar_speed_<.008&&est.omega.norm()<.02&&est.velocity.norm()<.035&&est.supports>=2;
   if(!stationary)still_since_=-1;else if(still_since_<0)still_since_=t;
-  bool zero_xy=still_since_>=0&&t-still_since_>.5;
+  bool zero_xy=still_since_>=0&&t-still_since_>.5;verified_stationary_=zero_xy;
   geometry_msgs::msg::TwistWithCovarianceStamped twist;
   twist.header.stamp=rclcpp::Time(int64_t(std::llround(t*1e9)),RCL_ROS_TIME);twist.header.frame_id="trunk";
   twist.twist.twist.linear.x=zero_xy?0.:est.velocity.x();twist.twist.twist.linear.y=zero_xy?0.:est.velocity.y();
@@ -219,6 +232,7 @@ class SensorNode:public rclcpp::Node {
   kinematic_config_.huber_mps=get_parameter("leg_outlier_mps").as_double();
   declare_parameter("imu_yaw_sigma",.025);declare_parameter("imu_gyro_sigma",.02);
   declare_parameter("acceleration_includes_gravity",true);
+  declare_parameter("acceleration_calibrate_gravity_stationary",true);
   declare_parameter("acceleration_gravity_mps2",9.80665);
   declare_parameter("acceleration_sigma_mps2",.1);
   declare_parameter("acceleration_filter_tau_s",.05);
@@ -236,7 +250,8 @@ class SensorNode:public rclcpp::Node {
   auto bias=get_parameter("acceleration_bias_imu").as_double_array();
   if(bias.size()!=3)throw std::runtime_error("acceleration_bias_imu must have 3 elements");
   acceleration_config.bias_imu=V3(bias[0],bias[1],bias[2]);
-  acceleration_=ImuAcceleration(acceleration_config);
+  acceleration_=ImuAcceleration(acceleration_config);acceleration_bias_=acceleration_config.bias_imu;
+  calibrate_gravity_=get_parameter("acceleration_calibrate_gravity_stationary").as_bool()&&acceleration_config.includes_gravity;
   declare_parameter("model_path",std::string());
   std::ifstream f(get_parameter("model_path").as_string());std::stringstream text;text<<f.rdbuf();
   if(!f) {
@@ -266,9 +281,17 @@ class SensorNode:public rclcpp::Node {
      " waiting_time="+std::to_string(waiting_time_);
    diag(diag_,now(),"go1_t4/sensors",ok?0:1,std::string("version=")+GO1_ODOMETRY_VERSION+" "+status_+
      " height="+std::to_string(fresh(t,last_height_))+counts);
-   diag(diag_,now(),"go1_t4/acceleration",acceleration_valid_&&fresh(t,last_acceleration_)?0:1,
+   bool rest_residual=verified_stationary_&&fresh(t,last_legs_,.1)&&acceleration_norm_>.5;
+   diag(diag_,now(),"go1_t4/acceleration",rest_residual?2:(acceleration_valid_&&fresh(t,last_acceleration_)?0:1),
      acceleration_.status+" processed="+std::to_string(acceleration_processed_)+
      " skipped="+std::to_string(acceleration_skipped_)+
+     " raw_norm_mps2="+std::to_string(raw_acceleration_norm_)+
+     " includes_gravity="+std::to_string(get_parameter("acceleration_includes_gravity").as_bool())+
+     " effective_gravity_mps2="+std::to_string(acceleration_.gravity())+
+     " gravity_calibration="+gravity_calibration_.status+
+     " stationary_residual_error="+std::to_string(rest_residual)+
+     " configured_gravity_mps2="+std::to_string(get_parameter("acceleration_gravity_mps2").as_double())+
+     " corrected_world_z_mps2="+std::to_string(corrected_acceleration_world_z_)+
      " body_norm_mps2="+std::to_string(acceleration_norm_)+
      " filtered_world_norm_mps2="+std::to_string(filtered_acceleration_norm_));});
  }
