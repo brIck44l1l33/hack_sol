@@ -1,0 +1,8 @@
+<root main_tree_to_execute="MainTree">
+ <BehaviorTree ID="MainTree">
+  <Sequence name="ShortRecoveryTranslation">
+   <ComputePathToPose goal="{goal}" path="{path}" planner_id="RecoveryGridBased"/>
+   <FollowPath path="{path}" controller_id="RecoveryFollowPath" goal_checker_id="recovery_goal_checker"/>
+  </Sequence>
+ </BehaviorTree>
+</root>

@@ -1,0 +1,16 @@
+<root main_tree_to_execute="MainTree">
+ <BehaviorTree ID="MainTree">
+  <RecoveryNode number_of_retries="2" name="RetryAfterWait">
+   <PipelineSequence name="ReplanAndFollow">
+    <RateController hz="1.0">
+     <Sequence name="PlanCenteredTurns">
+     <ComputePathToPose goal="{goal}" path="{raw_turn_path}" planner_id="GridBased"/>
+      <SmoothPath unsmoothed_path="{raw_turn_path}" smoothed_path="{path}" server_name="/t5_nav/center_turn_path" max_smoothing_duration="2.0"/>
+     </Sequence>
+    </RateController>
+    <FollowPath path="{path}" controller_id="FollowPath" goal_checker_id="goal_checker"/>
+   </PipelineSequence>
+   <Wait wait_duration="1.0"/>
+  </RecoveryNode>
+ </BehaviorTree>
+</root>

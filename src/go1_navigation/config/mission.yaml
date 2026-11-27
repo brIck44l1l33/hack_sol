@@ -1,0 +1,99 @@
+go1_t5_mission:
+  ros__parameters:
+    unchecked_reverse_on_stall: true
+    use_depth_obstacles: false
+    lateral_release_enabled: true
+    narrow_passage_enabled: true
+    narrow_passage_max_width_m: 0.0
+    use_sim_time: true
+    balanced_navigation: true
+    information_aware_exploration: true
+    frontier_min_unknown_area_m2: 0.08
+    frontier_reject_low_information: true
+    frontier_decision_period_s: 1.0
+    frontier_turn_weight: 0.35
+    frontier_tight_weight: 1.0
+    egress_enabled: true
+    fuzzy_recovery: true
+    frontier_recovery_limit: 3
+    frontier_recovery_attempt_limit: 8
+    branch_budget_s: 120.0
+    branch_budget_m: 12.0
+    mission_timeout_s: 900.0
+    leg_timeout_s: 100.0
+    leg_progress_timeout_s: 10.0
+    leg_progress_distance_m: 0.04
+    leg_progress_angle_rad: 0.15
+    frontier_arrival_m: 0.15
+    frontier_clearance_m: 0.34
+    finish_xy_m: 0.05
+    finish_yaw_rad: 0.10
+    frontier_handover_m: 0.40
+    frontier_handover_progress_m: 0.12
+    corner_enabled: true
+    coupled_corner_enabled: true
+    corner_search_radius_m: 1.0
+    corner_duration_s: 20.0
+    frontier_pose_validation: true
+    frontier_adaptive_clearance: true
+    frontier_max_plan_checks: 4
+    frontier_view_range_m: 2.5
+    frontier_view_fov_rad: 2.1
+    frontier_min_new_boundary_m: 0.25
+    frontier_information_weight: 2.0
+    frontier_goal_weight: 0.6
+    frontier_backtrack_penalty: 1.5
+    recovery_distance_m: 0.15
+    recovery_speed_mps: 0.1
+    # 0 = unlimited retries; each manoeuvre and mission duration remain bounded.
+    recovery_attempts: 0
+    retreat_on_stall: true
+    front_facing_navigation: true
+    local_rrt_enabled: true
+    checked_retreat_enabled: true
+    recovery_only_when_stuck: true
+    local_rrt_budget_s: 0.35
+    # 0 removes the separate mission-wide recovery cap; mission timeout remains.
+    recovery_max_total: 0
+    forward_recovery_enabled: true
+    forward_recovery_distance_m: 0.20
+    forward_recovery_speed_mps: 0.10
+    forward_recovery_duration_s: 3.0
+    # Same full padded body as Nav2; grid-cell area is added by the sweep check.
+    recovery_half_length_m: 0.395
+    recovery_half_width_m: 0.265
+    frontier_retry_cooldown_s: 15.0
+    no_frontier_map_limit: 20
+go1_t5_command_guard:
+  ros__parameters:
+    unchecked_reverse_use_history: true
+    unchecked_reverse_on_stall: true
+    use_depth_obstacles: false
+    allow_geometry_retreat: true
+    egress_enabled: true
+    use_sim_time: true
+    max_linear_mps: 0.6
+    max_angular_radps: 0.5
+    max_recovery_linear_mps: 0.1
+    max_recovery_angular_radps: 0.2
+    max_corner_angular_radps: 0.3
+    require_depth: false
+    sensor_future_tolerance_s: 0.05
+    max_reverse_mps: 0.3
+    max_lateral_mps: 0.12
+    max_accel_x_mps2: 0.3
+    max_accel_y_mps2: 0.1
+    max_accel_yaw_radps2: 0.4
+    max_camera_age_s: 0.4
+    require_camera_health: false
+
+go1_t5_scan_self_filter:
+  ros__parameters:
+    use_sim_time: true
+    # Organizer trunk collision box: 0.3762 x 0.0935 m.
+    # Mask its XY projection, with 3 cm margin; not the full walking footprint.
+    body_length_m: 0.3762
+    body_width_m: 0.0935
+    padding_m: 0.03
+    max_scan_age_s: 0.4
+    future_tolerance_s: 0.05
