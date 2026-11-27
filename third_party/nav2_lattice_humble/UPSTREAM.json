@@ -1,0 +1,9 @@
+{
+  "repository": "https://github.com/ros-navigation/navigation2",
+  "branch": "humble",
+  "commit": "3c3db59d6969d8ecee8e68468693d006397f4a0c",
+  "directory": "nav2_smac_planner/lattice_primitives",
+  "modifications": [
+    "lattice_generator.py: right sliding motion uses params_r arc endpoints, not parmas_l (fixes asymmetric straight-length cost)"
+  ]
+}

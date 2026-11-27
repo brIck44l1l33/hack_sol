@@ -44,6 +44,8 @@ install(FILES vendor/rf2o/LICENSE vendor/rf2o/UPSTREAM.json DESTINATION share/${
 install(FILES vendor/inekf/LICENSE vendor/inekf/UPSTREAM.json DESTINATION share/${PROJECT_NAME}/licenses/inekf)
 if(BUILD_TESTING)
  enable_testing()
+ add_executable(t4_planar_output_test test/planar_output_test.cpp)
+ add_test(NAME t4_planar_output_test COMMAND t4_planar_output_test)
  add_executable(t4_inekf_test test/inekf_test.cpp)
  target_link_libraries(t4_inekf_test t4_inekf_core)
  add_test(NAME t4_inekf_test COMMAND t4_inekf_test)

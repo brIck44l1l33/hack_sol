@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "go1_odometry/ros_helpers.hpp"
+#include "go1_odometry/planar_output.hpp"
 #include <nav_msgs/msg/odometry.hpp>
 #include <geometry_msgs/msg/twist_with_covariance_stamped.hpp>
 #include <geometry_msgs/msg/pose_with_covariance_stamped.hpp>
@@ -15,6 +16,7 @@ class OutputNode:public rclcpp::Node {
  rclcpp::Subscription<geometry_msgs::msg::TwistWithCovarianceStamped>::SharedPtr leg_sub_,lidar_sub_;
  rclcpp::Subscription<geometry_msgs::msg::PoseWithCovarianceStamped>::SharedPtr height_sub_;
  rclcpp::TimerBase::SharedPtr timer_;
+ bool planar_output_=false;double planar_z_=0.;
  double imu_=-1,legs_=-1,lidar_=-1,height_=-1,output_=-1,clock_=-1;
  void receive(nav_msgs::msg::Odometry::ConstSharedPtr input){
   double t=seconds(input->header.stamp),clock=now().seconds();
@@ -35,13 +37,15 @@ class OutputNode:public rclcpp::Node {
    m.pose.covariance[14]=std::max(m.pose.covariance[14],std::pow(.1+.5*age,2));
    m.twist.covariance[14]=std::max(m.twist.covariance[14],.25);
   }
-  geometry_msgs::msg::TransformStamped transform;transform.header=m.header;transform.child_frame_id=m.child_frame_id;
-  transform.transform.translation.x=p.x;transform.transform.translation.y=p.y;transform.transform.translation.z=p.z;
-  transform.transform.rotation=m.pose.pose.orientation;
+  if(!projectPlanarOutput(m,planar_output_,planar_z_))return;
+  geometry_msgs::msg::TransformStamped transform;odometryTransform(m,transform);
   pub_->publish(m);tf_->sendTransform(transform);output_=t;
  }
  public:
  OutputNode():Node("go1_odometry_output"){
+  planar_output_=declare_parameter("planar_output",false);
+  planar_z_=declare_parameter("planar_z",0.);
+  if(!std::isfinite(planar_z_))throw std::runtime_error("planar_z must be finite");
   pub_=create_publisher<nav_msgs::msg::Odometry>("/odom",10);
   diag_=create_publisher<diagnostic_msgs::msg::DiagnosticArray>("/diagnostics",10);
   tf_=std::make_unique<tf2_ros::TransformBroadcaster>(*this);
@@ -56,7 +60,7 @@ class OutputNode:public rclcpp::Node {
   timer_=rclcpp::create_timer(get_node_base_interface(),get_node_timers_interface(),get_clock(),rclcpp::Duration(std::chrono::seconds(1)),[this]{double t=now().seconds();
    bool out=fresh(t,output_,.15),im=fresh(t,imu_),le=fresh(t,legs_),li=fresh(t,lidar_),he=fresh(t,height_,.3);
    int level=(!out||(!im&&!le&&!li))?2:((!im||!le||!li)?1:0);
-   diag(diag_,now(),"go1_t4/output",level,"IMU="+std::to_string(im)+" legs="+std::to_string(le)+" lidar="+std::to_string(li)+" height="+std::to_string(he)+" output="+std::to_string(out));
+   diag(diag_,now(),"go1_t4/output",level,"IMU="+std::to_string(im)+" legs="+std::to_string(le)+" lidar="+std::to_string(li)+" height="+std::to_string(he)+" output="+std::to_string(out)+" planar_output="+std::to_string(planar_output_)+" planar_z="+std::to_string(planar_z_));
    diag(diag_,now(),"go1_t4/vertical",he?0:(!fresh(t,height_,1.)?2:1),
     he?"legacy height topic fresh; active support constraints: see go1_t4/inekf":"legacy height topic unavailable; vertical observability: see go1_t4/inekf");});
  }

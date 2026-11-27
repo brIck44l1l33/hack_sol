@@ -1,0 +1,22 @@
+.git
+**/__pycache__
+**/*.pyc
+.pytest_cache
+.venv
+build
+install
+log
+logs
+t4_reports
+*.zip
+*.tar
+*.tar.gz
+*.tgz
+
+console
+docs
+tests
+
+# External observation/check scripts are not part of Participant.
+tools
+diagnostics
